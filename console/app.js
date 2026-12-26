@@ -11,8 +11,8 @@ const ICON = {
   Retest: "M10 4a6 6 0 100 12 6 6 0 000-12M15 15l6 6", Stores: "M4 6c0-4 16-4 16 0v12c0 4-16 4-16 0zM4 6c0 4 16 4 16 0M4 12c0 4 16 4 16 0",
 };
 const NODES = {      // name: x, y, note, where the name stands
-  GRC: [600, 66, "Assets, evidence, risk", "above"], Red: [130, 236, "Repeats its recorded attack", "below"], Portal: [600, 236, "merchant-portal, behind Blue's firewall", "across"],
-  Blue: [1070, 236, "Detects, explains, patches", "below"], Retest: [330, 400, "Independent check", "below"], Stores: [600, 400, "Vulnerable copy and secure copy", "side"],
+  GRC: [600, 66, "LEDGEX: assets, evidence, risk", "above"], Red: [130, 236, "ARTEX repeats its attack", "below"], Portal: [600, 236, "merchant-portal, behind Blue's firewall", "across"],
+  Blue: [1070, 236, "VIGEX detects and patches", "below"], Retest: [330, 400, "Independent check", "below"], Stores: [600, 400, "Vulnerable copy and secure copy", "side"],
 };
 const LINKS = {
   "GRC Red": "M600 66Q250 66 130 236", "GRC Blue": "M600 66Q950 66 1070 236", "Red Portal": "M130 236H600", "Portal Blue": "M600 236H1070", "Portal Stores": "M600 236V400",

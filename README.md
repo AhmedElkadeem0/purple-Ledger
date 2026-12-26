@@ -4,9 +4,9 @@ This connects our three course projects. Each one stays in its own repository an
 
 | System | Repository | Part in the exercise |
 |---|---|---|
-| Red (CNC 418) | [artex-capstone](https://github.com/AhmedElkadeem0/artex-capstone) | finds and proves attacks |
-| Blue (CNC 411) | [AI-Augmented-Blue-Team-Pipeline](https://github.com/AhmedElkadeem0/AI-Augmented-Blue-Team-Pipeline) | detects them, patches, reports |
-| GRC (CNC 419) | [AI-Powered-GRC-Resilience-Platform](https://github.com/AhmedElkadeem0/AI-Powered-GRC-Resilience-Platform) | owns the assets, evidence and risk |
+| **ARTEX**, Red (CNC 418) | [artex-capstone](https://github.com/AhmedElkadeem0/artex-capstone) | finds and proves attacks |
+| **VIGEX**, Blue (CNC 411) | [AI-Augmented-Blue-Team-Pipeline](https://github.com/AhmedElkadeem0/AI-Augmented-Blue-Team-Pipeline) | detects them, patches, reports |
+| **LEDGEX**, GRC (CNC 419) | [AI-Powered-GRC-Resilience-Platform](https://github.com/AhmedElkadeem0/AI-Powered-GRC-Resilience-Platform) | owns the assets, evidence and risk |
 
 ```mermaid
 flowchart LR
