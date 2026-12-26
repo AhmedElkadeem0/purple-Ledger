@@ -63,6 +63,10 @@ def messages():
     check("the finding that failed the retest is refused by GRC too", code == 422 and count() == before, f"HTTP {code}")
     check("Blue's token cannot send a finding to GRC", status(p.GRC, "POST", "/api/v1/findings", env["GRC_BLUE_TOKEN"], sent)[0] == 403)
     check("no token, no entry", status(p.GRC, "POST", "/api/v1/findings", None, sent)[0] == 401 and status(p.BLUE, "POST", "/api/v1/findings", None, {})[0] == 401)
+    guess = lambda base, user, word: status(base, "POST", "/api/v1/login", None, {"username": user, "password": word})[0]      # noqa: E731
+    check("a wrong password opens neither screen", (guess(p.BLUE, "sam.defender", "wrong"), guess(p.GRC, "omar.officer", "wrong")) == (401, 401))
+    check("the right ones open them", all(p.signs_in(p.BLUE if n == p.DEFENDER else p.GRC, n) for n in p.passwords()))
+    check("guessing is stopped after five tries", [guess(b, "nobody", "wrong") for b in (p.BLUE, p.GRC) for _ in range(6)] == ([401] * 5 + [429]) * 2)
     check("Blue refuses a malformed finding", status(p.BLUE, "POST", "/api/v1/findings", env["BLUE_INGEST_TOKEN"], {"finding_id": "x"})[0] == 422)
     kept = p.call(p.BLUE, "GET", "/api/v1/findings", people[p.DEFENDER])[0]["finding"]
     code, answer = status(p.BLUE, "POST", "/api/v1/findings", env["BLUE_INGEST_TOKEN"], kept)

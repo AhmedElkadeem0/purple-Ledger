@@ -37,7 +37,7 @@ You need Docker, Python 3.11 or newer, and the three repositories next to this f
 
 ```sh
 ./purple.py console            # the Command Center on http://127.0.0.1:8400
-./purple.py logins             # the tokens for the Blue and GRC screens
+./purple.py logins             # usernames and passwords for the Blue and GRC screens. They stay the same
 ```
 
 Open the Command Center and press **New exercise**. It empties and starts Blue and GRC, then follows the attack through all systems. Choose *With people* to make the decisions yourselves, or *Rehearsal* to let a script make them in the name of invented people. When somebody has to decide, the page says who, and links to the right screen. The decision itself is made in Blue or GRC, under that person's login.

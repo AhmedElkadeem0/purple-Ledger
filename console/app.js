@@ -155,7 +155,7 @@ function turn(s) {
   if (w) {
     const evidence = w.what.startsWith("confirm evidence") ? w.what.slice(17).split(", ").length : 0;
     box.replaceChildren(h("span", null, `${w.who}'s turn`), h("strong", null, evidence ? `Confirm ${evidence} ${evidence === 1 ? "piece" : "pieces"} of evidence` : w.what[0].toUpperCase() + w.what.slice(1)),
-      h("p", { className: "soft" }, "The exercise waits until this person has decided."), h("a", { className: "button", href: w.url, target: "_blank", rel: "noopener" }, `Decide in ${system(w.who)}`));
+      h("p", { className: "soft" }, `The exercise waits until this person has decided. Username: ${w.who.toLowerCase().replaceAll(" ", ".")}`), h("a", { className: "button", href: w.url, target: "_blank", rel: "noopener" }, `Decide in ${system(w.who)}`));
   } else box.replaceChildren(h("strong", null, "Nobody has to decide now"), h("p", { className: "soft" }, s.status === "done" ? "Every decision is recorded under the name of the person who made it." : "Decisions appear here, with a link to the right screen."));
 }
 

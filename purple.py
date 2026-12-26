@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Red, Blue and GRC as one exercise.
 
-  ./purple.py setup            make .env with new tokens
+  ./purple.py setup            make .env with new tokens and passwords
   ./purple.py up               build and start everything
   ./purple.py run              the whole exercise. It waits wherever a person has to decide on a screen
   ./purple.py run --rehearse   the same, with the decisions made by invented people, to try it out
-  ./purple.py logins           addresses and tokens of the screens
+  ./purple.py logins           addresses, usernames and passwords of the screens. They stay the same
   ./purple.py console          the Command Center, http://127.0.0.1:8400
   ./purple.py new [--rehearse] reset, up and run in one go
   ./purple.py report           write out/report.html from what the three systems recorded
@@ -93,20 +93,55 @@ def until(check, what, seconds=60):
 
 # ---- starting ---------------------------------------------------------------
 
+def passwords():
+    """{person: password} for the two screens. Made once and kept, so that a new exercise does not change them."""
+    file = OUT / "passwords.json"
+    if not file.exists():
+        letters = "abcdefghjkmnpqrstuvwxyz23456789"
+        made = {name: "-".join("".join(secrets.choice(letters) for _ in range(4)) for _ in range(3)) for name in (DEFENDER, ANALYST, OFFICER)}
+        with open(os.open(file, os.O_WRONLY | os.O_CREAT, 0o600), "w") as f:
+            json.dump(made, f, indent=1)
+    return json.loads(file.read_text())
+
+
+def username(name):
+    return name.lower().replace(" ", ".")
+
+
+def signs_in(base, name):
+    try:
+        return bool(call(base, "POST", "/api/v1/login", None, {"username": username(name), "password": passwords()[name]}))
+    except Refused:
+        return False
+
+
+def blue_login():
+    """Put the hash of the Blue analyst's password into .env, in the form Blue reads."""
+    salt = secrets.token_bytes(16)
+    record = f"{salt.hex()}.{hashlib.scrypt(passwords()[DEFENDER].encode(), salt=salt, dklen=32, n=2 ** 14, r=8, p=5).hex()}"
+    lines = [x for x in ENV.read_text().splitlines() if not x.startswith("BLUE_LOGIN_1=")]
+    with open(os.open(ENV, os.O_WRONLY | os.O_TRUNC, 0o600), "w") as f:
+        f.write("\n".join([*lines, f"BLUE_LOGIN_1={DEFENDER}:{record}"]) + "\n")
+
+
 def setup():
+    OUT.mkdir(exist_ok=True)
     if ENV.exists():
+        if "BLUE_LOGIN_1" not in settings() or not (OUT / "passwords.json").exists():
+            blue_login()
         return say(".env exists already.")
     new, token = lambda: secrets.token_urlsafe(32), secrets.token_urlsafe(32)
-    OUT.mkdir(exist_ok=True)
     text = (f"GRC_RED_TOKEN={new()}\nGRC_BLUE_TOKEN={new()}\nBLUE_INGEST_TOKEN={new()}\n"
             f"BLUE_ANALYST_1={DEFENDER}:{hashlib.sha256(token.encode()).hexdigest()}\nBLUE_REPO={ROOT.parent / 'blue-soc-411'}\nGRC_REPO={ROOT.parent / 'grc-419'}\n")
     with open(os.open(ENV, os.O_WRONLY | os.O_CREAT, 0o600), "w") as f:
         f.write(text)
     keep_logins({DEFENDER: token})
-    say("Made .env with new tokens.")
+    blue_login()
+    say("Made .env with new tokens and passwords.")
 
 
 def logins():
+    """{person: token}, with which this program calls Blue and GRC. People use a password."""
     return json.loads((OUT / "logins.json").read_text())
 
 
@@ -129,12 +164,18 @@ def up():
         out = compose("exec", "-T", "grc", "python", "-m", "grc.people", "add", name, role, capture_output=True).stdout
         people[name] = next(w for w in out.split() if re.fullmatch(r"[\w-]{43}", w))
     keep_logins(people)
+    for name in (ANALYST, OFFICER):
+        if not signs_in(GRC, name):
+            compose("exec", "-T", "grc", "python", "-m", "grc.people", "password", name, input=passwords()[name] + "\n", capture_output=True)
+    if wrong := [n for n in (DEFENDER, ANALYST, OFFICER) if not signs_in(BLUE if n == DEFENDER else GRC, n)]:
+        raise SystemExit(f"The password of {', '.join(wrong)} does not work.")
     compose("exec", "-T", "attacker", "python", "-c", f"import time,http.client as h\nfor _ in range(40):\n try:\n  c=h.HTTPConnection('{PORTAL}',timeout=2);c.request('GET','/health');assert c.getresponse().status==200;break\n except Exception: time.sleep(1)\nelse: raise SystemExit('the portal does not answer')")
     until(lambda: "Engine started" in compose("logs", "sensor", capture_output=True).stdout, "Suricata did not start")
-    say(f"Ready. Blue: {BLUE}   GRC: {GRC}   Tokens: ./purple.py logins")
+    say(f"Ready. Blue: {BLUE}   GRC: {GRC}   Passwords: ./purple.py logins")
 
 
 def reset():
+    setup()      # compose needs every setting, also to stop
     compose("--profile", "*", "down", "-v")
     for name in ("run.json", "report.html", "state.json"):
         (OUT / name).unlink(missing_ok=True)
@@ -458,8 +499,9 @@ def main():
         import console
         console.serve()
     elif a.what == "logins":
-        for name, token in logins().items():
-            say(f"{BLUE if name == DEFENDER else GRC}  {name}: {token}")
+        say(f"{'Screen':<24}{'Username':<16}Password")
+        for name, password in passwords().items():
+            say(f"{BLUE if name == DEFENDER else GRC:<24}{username(name):<16}{password}")
     elif a.what == "report":
         import report
         say(report.write(OUT, logins()[ANALYST], call, GRC))
