@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Command Center | Purple Ledger</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header class="suite">
+  <a class="brand" href="/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17h5V7h8v10h5"/></svg>Purple Ledger</a>
+  <nav aria-label="Systems"><a href="/" aria-current="page">Command Center</a><a data-system="red">Red</a><a data-system="blue">Blue</a><a data-system="grc">GRC</a></nav>
+  <div class="actions"><a id="report" href="/report" target="_blank" rel="noopener" hidden>Open report</a><button id="new" type="button">New exercise</button></div>
+</header>
+
+<main>
+  <section class="lead">
+    <div>
+      <p id="status" role="status"></p>
+      <h1 id="headline"></h1>
+      <p id="detail" class="soft"></p>
+    </div>
+    <aside id="turn" aria-live="polite"></aside>
+  </section>
+
+  <section class="board" aria-labelledby="board-title">
+    <h2 id="board-title">The exercise, step by step</h2>
+    <div class="scroll"><div id="board"></div></div>
+  </section>
+
+  <div class="pair">
+    <section aria-labelledby="claims-title"><h2 id="claims-title">Red's claims, checked</h2><div id="claims"></div></section>
+    <section aria-labelledby="numbers-title"><h2 id="numbers-title">What was proven</h2><dl id="numbers"></dl></section>
+  </div>
+
+  <section aria-labelledby="record-title"><h2 id="record-title">Record</h2><ol id="record"></ol></section>
+</main>
+
+<dialog id="ask" aria-labelledby="ask-title">
+  <h2 id="ask-title">Start a new exercise</h2>
+  <p>This deletes the current exercise in Blue and GRC and starts both with empty data. It takes about a minute.</p>
+  <button type="button" class="choice" data-mode="live"><strong>With people</strong><span>It waits whenever someone has to decide in Blue or GRC.</span></button>
+  <button type="button" class="choice" data-mode="rehearse"><strong>Rehearsal</strong><span>A script makes every decision. The result is marked as a rehearsal.</span></button>
+  <p id="ask-problem" class="problem" role="alert"></p>
+  <button type="button" id="cancel">Cancel</button>
+</dialog>
+</body>
+</html>

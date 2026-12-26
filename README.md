@@ -1,6 +1,6 @@
 # Purple Ledger: Red, Blue and GRC as one exercise
 
-This connects our three course projects. Each one stays in its own repository, unchanged, and still works alone.
+This connects our three course projects. Each one stays in its own repository and still works alone.
 
 | System | Repository | Part in the exercise |
 |---|---|---|
@@ -35,13 +35,15 @@ flowchart LR
 You need Docker, Python 3.11 or newer, and the three repositories next to this folder as `artex-capstone`, `blue-soc-411` and `grc-419`. Red's stack must be running with its store lab (`capstone/stack.sh up` in Red's repository), with at least one finding that Red verified.
 
 ```sh
-./purple.py up                 # Blue on http://127.0.0.1:8421, GRC on http://127.0.0.1:8429
-./purple.py logins             # the tokens for the screens
-./purple.py run                # waits wherever a person has to decide
-./purple.py report             # writes out/report.html
+./purple.py console            # the Command Center on http://127.0.0.1:8400
+./purple.py logins             # the tokens for the Blue and GRC screens
 ```
 
-`./purple.py run --rehearse` makes every decision itself, in the name of invented people, and marks the report as a rehearsal. `./purple.py reset` deletes this stack's data. Reset before each run.
+Open the Command Center and press **New exercise**. It empties and starts Blue and GRC, then follows the attack through all systems. Choose *With people* to make the decisions yourselves, or *Rehearsal* to let a script make them in the name of invented people. When somebody has to decide, the page says who, and links to the right screen. The decision itself is made in Blue or GRC, under that person's login.
+
+The same works in a terminal: `./purple.py new`, or `./purple.py new --rehearse`, then `./purple.py report`. `./purple.py reset` deletes this stack's data.
+
+Blue and GRC share one look with the Command Center on their branches `ui-refresh`. `BLUE_REPO` and `GRC_REPO` in `.env` say which copy of each repository is used.
 
 ## What happens
 
@@ -92,5 +94,7 @@ The second one covers repeated, changed and malformed messages, wrong tokens, se
 - Alerts from Blue's patch test and from the verifier are switched off by address. An attacker on one of those two machines would not be seen here.
 - After an outage of GRC, a person has to import Blue's saved reports. Blue does not send them again.
 - If a later run finds the rules or the store changed, the retest rejects the finding. It never guesses.
+
+The font in `console/` is Geist, under the SIL Open Font License.
 
 All data is synthetic, and the attack tools accept only lab addresses.

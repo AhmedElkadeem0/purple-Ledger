@@ -6,6 +6,8 @@
   ./purple.py run              the whole exercise. It waits wherever a person has to decide on a screen
   ./purple.py run --rehearse   the same, with the decisions made by invented people, to try it out
   ./purple.py logins           addresses and tokens of the screens
+  ./purple.py console          the Command Center, http://127.0.0.1:8400
+  ./purple.py new [--rehearse] reset, up and run in one go
   ./purple.py report           write out/report.html from what the three systems recorded
   ./purple.py reset            delete this stack's own data and start afresh
 """
@@ -48,6 +50,12 @@ class Refused(Exception):
 
 def say(text=""):
     print(text, flush=True)
+
+
+def write_state(state):
+    new = OUT / "state.tmp"
+    new.write_text(json.dumps(state))
+    new.replace(OUT / "state.json")
 
 
 def words(scores):
@@ -127,7 +135,7 @@ def up():
 
 def reset():
     compose("--profile", "*", "down", "-v")
-    for name in ("run.json", "report.html"):
+    for name in ("run.json", "report.html", "state.json"):
         (OUT / name).unlink(missing_ok=True)
     people = logins() if (OUT / "logins.json").exists() else {}
     keep_logins({k: v for k, v in people.items() if k == DEFENDER})
@@ -177,9 +185,27 @@ class Exercise:
         self.rehearse, self.people = rehearse, logins()
         self.run, self.notes = settings(RED / ".env")["ARTEX_EXERCISE_RUN_ID"].strip().lower(), []
         self.red_token = settings()["GRC_RED_TOKEN"]
+        self.state = {"status": "running", "pid": os.getpid(), "rehearsal": rehearse, "exercise_run_id": self.run, "started_at": contract.z(datetime.now(timezone.utc)), "step": 0, "waiting": None, "risk": [], "findings": [], "facts": {}, "timeline": self.notes}
+
+    def show(self, **more):
+        """Keep the state for the Command Center. Written in one move, so that nobody reads half a file."""
+        self.state |= more
+        write_state(self.state)
+
+    def step(self, n, what):
+        say(f"\n{n}. {what}")
+        self.show(step=n)
+
+    def fact(self, **facts):
+        self.show(facts=self.state["facts"] | facts)
+
+    def risk(self, scores):
+        """The risk now, at the step the exercise has reached."""
+        self.show(risk=[*self.state["risk"], {"step": self.state["step"], "level": scores["residual"][0]}])
 
     def note(self, who, what, **more):
-        self.notes.append({"at": contract.z(datetime.now(timezone.utc)), "who": who, "what": what, **more})
+        self.notes.append({"at": contract.z(datetime.now(timezone.utc)), "who": who, "what": what, "step": self.state["step"], **more})
+        self.show()
         say(f"  [{who}] {what}")
 
     def grc(self, method, path, data=None, who=ANALYST):
@@ -188,14 +214,18 @@ class Exercise:
     def blue(self, method, path, data=None):
         return call(BLUE, method, path, self.people[DEFENDER], data)
 
-    def person(self, who, what, act, done):
+    def person(self, who, what, act, done, page):
         """A decision that belongs to a person. In a rehearsal an invented person makes it; otherwise wait for the screen."""
         if self.rehearse:
             act()
         else:
-            say(f"\n  >>> {who}: {what}\n      {GRC if who != DEFENDER else BLUE}   (waiting)")
+            url = f"{GRC if who != DEFENDER else BLUE}/#{page}"
+            say(f"\n  >>> {who}: {what}\n      {url}   (waiting)")
+            self.show(waiting={"who": who, "what": what, "url": url, "since": contract.z(datetime.now(timezone.utc))})
         until(done, what, 1800)
-        self.note(who, what, rehearsed=self.rehearse)
+        self.show(waiting=None)
+        verb, rest = what.split(" ", 1)
+        self.note(who, f"{({'confirm': 'confirmed', 'approve': 'approved', 'decide': 'decided', 'write': 'wrote'}[verb])} {rest}", rehearsed=self.rehearse)
 
     def evidence(self, *entries):
         """The analyst enters the records. They count only after the CISO has confirmed them."""
@@ -212,7 +242,7 @@ class Exercise:
             if bad := [r for r in refs if state.get(r) in ("refused", "withdrawn")]:
                 raise SystemExit(f"The CISO refused {', '.join(bad)}. The exercise stops here.")
             return all(state.get(r) == "confirmed" for r in refs)
-        self.person(OFFICER, f"confirm evidence {', '.join(r.removeprefix('evidence:') for r in refs)}", confirm, done)
+        self.person(OFFICER, f"confirm evidence {', '.join(r.removeprefix('evidence:') for r in refs)}", confirm, done, "evidence")
 
     def incident(self):
         return next((i for i in self.blue("GET", "/api/v1/incidents") if i["exercise_run_id"] == self.run and i["target_asset"] == "merchant-portal"), None)
@@ -223,36 +253,41 @@ class Exercise:
         return r, {k: (v["level"], v["score"]) for k, v in r["scores"][method].items()}
 
     def start(self):
-        say("\n1. GRC publishes the assets, and Blue and Red's results use them")
+        self.step(1, "GRC publishes the assets, and Blue and Red's results use them")
         rows = call(GRC, "GET", "/api/v1/assets/profile")
         tier = next(r["criticality_tier"] for r in rows if r["asset_id"] == "merchant-portal")
         self.note("GRC", f"{len(rows)} assets published. merchant-portal is tier {tier}")
         mine = [r for r in self.grc("GET", "/api/v1/risks")["risks"] if r["scenario"] == RISK["scenario"]]
         risk = mine[0]["risk_id"] if mine else self.grc("POST", "/api/v1/risks", RISK)["risk_id"]
         before = self.score(risk)[1]
+        self.risk(before)
+        self.fact(asset="merchant-portal", tier=tier, assets=len(rows), risk_id=risk)
         self.note(ANALYST, f"{risk} is in the register, risk {words(before)}")
 
-        say("\n2. Red's attack is repeated against the portal, with the exercise ID")
+        self.step(2, "Red's attack is repeated against the portal, with the exercise ID")
         found = red_findings()
         good, rejected = [], []
         self.note("Red", f"{len(found)} findings that Red calls verified")
         attacks = [contract.request(x, f["evidence"], self.run) for f in found for x in sorted(f["exchanges"], key=lambda x: x["captured_at"])]
         replies = replay("attacker", [PORTAL], attacks)[PORTAL]
         self.note("Red", f"{len(attacks)} recorded requests sent through the portal; {sum(r['status'] == 200 for r in replies)} answered with 200", attack_at=[r["at"] for r in replies])
+        self.fact(claims=len(found), requests=len(attacks))
 
-        say("\n3. Blue detects it")
+        self.step(3, "Blue detects it")
         i = until(self.incident, "Blue opened no incident for this exercise")
-        self.note("Blue", f"incident {i['incident_id'][:8]}, {i['label']}, {', '.join(i['mitre_technique_ids'])}: {i['explanation']['reasoning'][:160]}", incident_id=i["incident_id"])
+        self.note("Blue", f"incident {i['incident_id'][:8]}, {i['label']}, {', '.join(i['mitre_technique_ids'])}: {i['explanation']['reasoning'].split(' Model:')[0]}", incident_id=i["incident_id"])
+        self.fact(incident_id=i["incident_id"], techniques=i["mitre_technique_ids"])
 
-        say("\n4. Red's claims are checked independently")
+        self.step(4, "Red's claims are checked independently")
         for f in found:
             r = retest(f)
             (good if r["confirmed"] else rejected).append((f, r))
-            self.note("Retest", f"{contract.label(f)} {'CONFIRMED' if r['confirmed'] else 'REJECTED'}: {f['name'][:70]}. {r['reason']}")
+            self.show(findings=[self.short(*x) for x in good + rejected])
+            self.note("Retest", f"{contract.label(f)} {'CONFIRMED' if r['confirmed'] else 'REJECTED'}: {f['name']}. {r['reason']}")
         if not good:
             raise SystemExit("No finding survived the retest, so nothing is passed on.")
 
-        say("\n5. The confirmed finding goes to GRC, with evidence")
+        self.step(5, "The confirmed finding goes to GRC, with evidence")
         for f, r in good:
             tax = red_classes(f)
             message, entries = contract.for_grc(f, self.run, tax, r["at"])
@@ -267,17 +302,19 @@ class Exercise:
             call(GRC, "POST", "/api/v1/findings", self.red_token, message)
             self.note("GRC", f"finding {message['finding_id'][:8]} accepted", finding_id=message["finding_id"])
         raised = self.score(risk)[1]
+        self.risk(raised)
         self.note("GRC", f"{risk} after Red's proof: risk {words(raised)}")
 
-        say("\n6. Blue patches the weakness and proves it")
+        self.step(6, "Blue patches the weakness and proves it")
         for f, r in good:
             m = contract.for_blue(f, self.run, red_classes(f), r["vulnerable"], r["control"], r["baseline"])
             call(BLUE, "POST", "/api/v1/findings", settings()["BLUE_INGEST_TOKEN"], m)
             fid = m["finding_id"]
             get = lambda: next(x for x in self.blue("GET", "/api/v1/findings") if x["finding"]["finding_id"] == fid)      # noqa: E731, B023
-            self.person(DEFENDER, "approve the virtual patch", lambda: self.blue("POST", f"/api/v1/findings/{fid}/patch", {"reason": "Rehearsal: approved by a script, not by a person."}), lambda: get()["status"] != "open")      # noqa: B023
+            self.person(DEFENDER, "approve the virtual patch", lambda: self.blue("POST", f"/api/v1/findings/{fid}/patch", {"reason": "Rehearsal: approved by a script, not by a person."}), lambda: get()["status"] != "open", "incidents")      # noqa: B023
             patch = get()
             self.note("Blue", f"{patch['status']}: {patch['reason']} ({sum(bool(t['ok']) for t in patch['tests'])} of {len(patch['tests'])} tests passed)")
+            self.fact(patch=patch["status"], tests_passed=sum(bool(t["ok"]) for t in patch["tests"]), tests=len(patch["tests"]))
             if patch["status"] != "mitigated":
                 raise SystemExit("The patch is not proven, so the risk stays as it is.")
         patched = patch["history"][-1]["at"]
@@ -287,9 +324,9 @@ class Exercise:
             for n, _ in waiting():
                 self.blue("POST", f"/api/v1/incidents/{i['incident_id']}/actions/{n}/decision", {"approve": True, "reason": "Rehearsal: approved by a script, not by a person."})
         if waiting():
-            self.person(DEFENDER, f"decide about {', '.join(a['intent'] + ' ' + a['target'] for _, a in waiting())}", approve, lambda: not waiting())
+            self.person(DEFENDER, f"decide about {', '.join(a['intent'] + ' ' + a['target'] for _, a in waiting())}", approve, lambda: not waiting(), "incidents")
 
-        say("\n7. An independent retest of the patch, then GRC lowers the risk")
+        self.step(7, "An independent retest of the patch, then GRC lowers the risk")
         blocked = []
         for f, r in good:
             proof = [contract.request(x, f["evidence"], None) for x in contract.with_role(f, "proof")]
@@ -299,6 +336,7 @@ class Exercise:
                 raise SystemExit("The retest shows that the patch does not hold.")
             blocked += again[:len(proof)]
         self.note("Retest", f"{len(blocked)} attacks blocked at the portal, and a normal request still works")
+        self.fact(blocked=len(blocked))
         said = lambda: self.grc("GET", "/api/v1/blue")[i["incident_id"]]      # noqa: E731
         until(lambda: any(c["key"] == "fixed" for c in said()["claims"]), "Blue has not reported the repair to GRC")
         for c in said()["claims"]:
@@ -309,36 +347,69 @@ class Exercise:
             fid = contract.finding_id(f)
             row = lambda: next(e for e in self.score(risk)[0]["evidence"] if e["finding_id"] == fid)      # noqa: E731, B023
             self.person(ANALYST, f"confirm the independent retest of the repair on {risk}", lambda: self.grc("PUT", f"/api/v1/risks/{risk}/evidence", {"finding_id": fid, "decided": "fix_confirmed", "seen": (row()["decision"] or {"n": 0})["n"],      # noqa: B023
-                        "reason": "Rehearsal: the attack was repeated through the portal and blocked."}), lambda: row()["state"] == "fixed")      # noqa: B023
+                        "reason": "Rehearsal: the attack was repeated through the portal and blocked."}), lambda: row()["state"] == "fixed", "risks")      # noqa: B023
         after = self.score(risk)[1]
+        self.risk(after)
         self.note("GRC", f"{risk} after the repair: risk {words(after)}")
 
-        say("\n8. After-action review")
+        self.step(8, "After-action review")
         mine = lambda: next(x for x in self.grc("GET", "/api/v1/reviews") if x["incident_id"] == i["incident_id"])      # noqa: E731
 
         def write():
             x = mine()
             self.grc("PUT", f"/api/v1/reviews/{i['incident_id']}", {"cause": "The catalogue search builds its database query from the visitor's text.", "lessons": "Rehearsal text. The patch stops the attack at the portal; the search itself still needs a code fix.",
                                                                     "accepted": [a["id"] for a in x["facts"]["advice"]], "basis": x["basis"], "seen": x["review"]["n"] if x["review"] else 0})
-        self.person(ANALYST, "write the after-action review", write, lambda: mine()["review"])
-        self.person(OFFICER, "approve the after-action review", lambda: self.grc("PUT", f"/api/v1/reviews/{i['incident_id']}/approval", {"reason": "Rehearsal: approved by a script.", "mark": mine()["review"]["mark"]}, OFFICER), lambda: (mine()["review"] or {}).get("approval"))
+        self.person(ANALYST, "write the after-action review", write, lambda: mine()["review"], "reviews")
+        self.person(OFFICER, "approve the after-action review", lambda: self.grc("PUT", f"/api/v1/reviews/{i['incident_id']}/approval", {"reason": "Rehearsal: approved by a script.", "mark": mine()["review"]["mark"]}, OFFICER), lambda: (mine()["review"] or {}).get("approval"), "reviews")
+        self.show(status="done", finished_at=contract.z(datetime.now(timezone.utc)))
         self.save(i, risk, before, raised, after, good, rejected)
         say(f"\nDone. {risk}: {words(before)} before, {words(raised)} when proven, {words(after)} after the repair. Now: ./purple.py report")
 
+    @staticmethod
+    def short(f, r):
+        return {"finding_id": contract.finding_id(f), "red_reference": contract.label(f), "name": f["name"], "severity": f["severity"], "confirmed": r["confirmed"], "reason": r["reason"], "tested_at": r["at"]}
+
     def save(self, i, risk, before, raised, after, good, rejected):
-        short = lambda f, r: {"finding_id": contract.finding_id(f), "red_reference": contract.label(f), "name": f["name"], "confirmed": r["confirmed"], "reason": r["reason"], "tested_at": r["at"]}      # noqa: E731
         (OUT / "run.json").write_text(json.dumps({"exercise_run_id": self.run, "rehearsal": self.rehearse, "incident_id": i["incident_id"], "risk_id": risk, "scores": {"before": before, "proven": raised, "repaired": after},
-                                                  "findings": [short(*x) for x in good + rejected], "timeline": self.notes}, indent=1))
+                                                  "findings": [self.short(*x) for x in good + rejected], "timeline": self.notes}, indent=1))
+
+
+def run(rehearse):
+    if (OUT / "state.json").exists():
+        raise SystemExit("This stack already holds an exercise. Use ./purple.py new, which deletes it and starts afresh.")
+    exercise = Exercise(rehearse)
+    try:
+        exercise.start()
+    except BaseException as error:
+        exercise.show(status="failed", waiting=None, problem=str(error)[:500] or type(error).__name__)
+        raise
+
+
+def new(rehearse):
+    begin = {"status": "starting", "pid": os.getpid(), "rehearsal": rehearse}
+    write_state(begin)      # first, so that the old result is never taken for the new one
+    try:
+        reset()
+        write_state(begin)
+        up()
+    except BaseException as error:
+        write_state({"status": "failed", "rehearsal": rehearse, "problem": f"The stack did not start: {error}"[:500]})
+        raise
+    (OUT / "state.json").unlink()
+    run(rehearse)
 
 
 def main():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    a.add_argument("what", choices=["setup", "up", "run", "logins", "report", "reset"])
+    a.add_argument("what", choices=["setup", "up", "run", "new", "console", "logins", "report", "reset"])
     a.add_argument("--rehearse", action="store_true")
     a = a.parse_args()
     OUT.mkdir(exist_ok=True)
-    if a.what == "run":
-        Exercise(a.rehearse).start()
+    if a.what in ("run", "new"):
+        {"run": run, "new": new}[a.what](a.rehearse)
+    elif a.what == "console":
+        import console
+        console.serve()
     elif a.what == "logins":
         for name, token in logins().items():
             say(f"{BLUE if name == DEFENDER else GRC}  {name}: {token}")
