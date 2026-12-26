@@ -1,0 +1,353 @@
+#!/usr/bin/env python3
+"""Red, Blue and GRC as one exercise.
+
+  ./purple.py setup            make .env with new tokens
+  ./purple.py up               build and start everything
+  ./purple.py run              the whole exercise. It waits wherever a person has to decide on a screen
+  ./purple.py run --rehearse   the same, with the decisions made by invented people, to try it out
+  ./purple.py logins           addresses and tokens of the screens
+  ./purple.py report           write out/report.html from what the three systems recorded
+  ./purple.py reset            delete this stack's own data and start afresh
+"""
+import argparse
+import hashlib
+import importlib.util
+import json
+import os
+import re
+import secrets
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+
+import contract
+
+ROOT = Path(__file__).resolve().parent
+ENV, OUT = ROOT / ".env", ROOT / "out"
+RED = Path(os.getenv("RED_REPO", ROOT.parent / "artex-capstone"))
+BLUE, GRC = "http://127.0.0.1:8421", "http://127.0.0.1:8429"
+PORTAL, STORE, CONTROL = "10.10.0.20:8480", "store-vulnerable:8000", "store-control:8000"
+ANALYST, OFFICER, DEFENDER = "Dana Analyst", "Omar Officer", "Sam Defender"      # invented
+RISK = {"asset_id": "merchant-portal", "scenario": "An anonymous visitor reads hidden records through the catalogue search of the portal.", "consequence": "Unpublished products and prices leak, and the database behind the portal is exposed.",
+        "owner": "Head of Merchant Services", "stride": ["information_disclosure", "tampering"], "cwes": ["CWE-89"], "controls": [], "contained_by": ["block_ip"], "tried": 4, "succeeds": 3,
+        "impact": {"confidentiality": 4, "integrity": 3, "availability": 2, "legal": 3}, "version": 0, "reason": "The portal is reachable from outside and has a search field."}
+
+
+LEVELS = ("very low", "low", "moderate", "high", "very high")
+
+
+class Refused(Exception):
+    def __init__(self, status, answer):
+        super().__init__(f"HTTP {status}: {answer}")
+        self.status, self.answer = status, answer
+
+
+def say(text=""):
+    print(text, flush=True)
+
+
+def words(scores):
+    """The residual risk as people read it."""
+    return LEVELS[scores["residual"][0] - 1]
+
+
+def settings(path=ENV):
+    return dict(line.split("=", 1) for line in path.read_text().splitlines() if "=" in line and not line.startswith("#"))
+
+
+def compose(*args, **more):
+    return subprocess.run(["docker", "compose", *args], cwd=ROOT, check=True, text=True, **more)
+
+
+def call(base, method, path, token=None, data=None):
+    headers = {"Content-Type": "application/json"} | ({"Authorization": f"Bearer {token}"} if token else {})
+    q = urllib.request.Request(base + path, None if data is None else json.dumps(data).encode(), headers, method=method)
+    try:
+        with urllib.request.urlopen(q, timeout=60) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        raise Refused(e.code, e.read().decode()[:600]) from None
+
+
+def until(check, what, seconds=60):
+    end = time.time() + seconds
+    while time.time() < end:
+        if found := check():
+            return found
+        time.sleep(1)
+    raise SystemExit(f"Gave up after {seconds} s: {what}")
+
+
+# ---- starting ---------------------------------------------------------------
+
+def setup():
+    if ENV.exists():
+        return say(".env exists already.")
+    new, token = lambda: secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+    OUT.mkdir(exist_ok=True)
+    text = (f"GRC_RED_TOKEN={new()}\nGRC_BLUE_TOKEN={new()}\nBLUE_INGEST_TOKEN={new()}\n"
+            f"BLUE_ANALYST_1={DEFENDER}:{hashlib.sha256(token.encode()).hexdigest()}\nBLUE_REPO={ROOT.parent / 'blue-soc-411'}\nGRC_REPO={ROOT.parent / 'grc-419'}\n")
+    with open(os.open(ENV, os.O_WRONLY | os.O_CREAT, 0o600), "w") as f:
+        f.write(text)
+    keep_logins({DEFENDER: token})
+    say("Made .env with new tokens.")
+
+
+def logins():
+    return json.loads((OUT / "logins.json").read_text())
+
+
+def keep_logins(people):
+    with open(os.open(OUT / "logins.json", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        json.dump(people, f)
+
+
+def up():
+    setup()
+    compose("up", "-d", "--build", "--wait", "grc", "blue")
+    compose("up", "-d")
+    people = logins()
+    for name, role in ((ANALYST, "analyst"), (OFFICER, "ciso")):
+        try:
+            if name in people and call(GRC, "GET", "/api/v1/me", people[name]):
+                continue
+        except Refused:
+            pass
+        out = compose("exec", "-T", "grc", "python", "-m", "grc.people", "add", name, role, capture_output=True).stdout
+        people[name] = next(w for w in out.split() if re.fullmatch(r"[\w-]{43}", w))
+    keep_logins(people)
+    compose("exec", "-T", "attacker", "python", "-c", f"import time,http.client as h\nfor _ in range(40):\n try:\n  c=h.HTTPConnection('{PORTAL}',timeout=2);c.request('GET','/health');assert c.getresponse().status==200;break\n except Exception: time.sleep(1)\nelse: raise SystemExit('the portal does not answer')")
+    until(lambda: "Engine started" in compose("logs", "sensor", capture_output=True).stdout, "Suricata did not start")
+    say(f"Ready. Blue: {BLUE}   GRC: {GRC}   Tokens: ./purple.py logins")
+
+
+def reset():
+    compose("--profile", "*", "down", "-v")
+    for name in ("run.json", "report.html"):
+        (OUT / name).unlink(missing_ok=True)
+    people = logins() if (OUT / "logins.json").exists() else {}
+    keep_logins({k: v for k, v in people.items() if k == DEFENDER})
+
+
+# ---- Red --------------------------------------------------------------------
+
+def red_findings():
+    """Read Red's verified findings from its database, as Red's own exporter does. Reads only."""
+    sql = """SELECT COALESCE(json_agg(t ORDER BY t.id),'[]') FROM (SELECT f.id,f.task_id,f.vulnclass,f.name,f.severity,f.summary,f.evidence,f.verification_status,
+      (SELECT json_agg(json_build_object('role',b.role,'note',b.note,'position',b.position,'snapshot_id',b.snapshot_id,'method',s.method,'url',s.url,'status',s.status,
+       'captured_at',s.captured_at,'req_hash',s.req_hash,'resp_hash',s.resp_hash)) FROM finding_traffic_bindings b JOIN traffic_evidence_snapshots s ON s.id=b.snapshot_id WHERE b.finding_id=f.id) AS exchanges
+      FROM findings f WHERE f.verification_status='verified') t"""
+    out = subprocess.run(["docker", "exec", os.getenv("RED_DATABASE", "artex-capstone-postgres-1"), "sh", "-c", 'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -c "$1"', "-", sql], check=True, capture_output=True, text=True).stdout
+    return [f for f in json.loads(out) if f["exchanges"]]
+
+
+def red_classes(f):
+    """Red's own classification code."""
+    spec = importlib.util.spec_from_file_location("red_exporter", RED / "capstone/exporter.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["red_exporter"] = module
+    spec.loader.exec_module(module)
+    tax = dict(module.classify_finding(f))
+    tax["cvss_vector"] = tax.get("cvss_vector") or tax["cvss_high" if f["severity"] in ("critical", "high") else "cvss_default"]
+    return tax
+
+
+def replay(who, hosts, requests):
+    out = compose("exec", "-T", who, "python", "/purple/tools/replay.py", input=json.dumps({"hosts": hosts, "requests": requests}), capture_output=True).stdout
+    return json.loads(out)
+
+
+def retest(f):
+    """Repeat Red's proof independently, on the vulnerable store and on the secure build."""
+    proof, normal = contract.with_role(f, "proof"), [x for x in contract.with_role(f, "baseline") if x["status"] == 200]
+    replies = replay("verifier", [STORE, CONTROL], [contract.request(x, f["evidence"]) for x in proof + normal])
+    n, bad, safe = len(proof), replies[STORE], replies[CONTROL]
+    ok, why = contract.judge(proof, bad[:n], safe[:n], list(zip(bad[n:], safe[n:])))
+    return {"confirmed": ok, "reason": why, "at": max(r["at"] for r in bad), "vulnerable": bad[:n], "control": safe[:n], "baseline": (normal[0], bad[n]) if normal else None}
+
+
+# ---- the exercise -----------------------------------------------------------
+
+class Exercise:
+    def __init__(self, rehearse):
+        self.rehearse, self.people = rehearse, logins()
+        self.run, self.notes = settings(RED / ".env")["ARTEX_EXERCISE_RUN_ID"].strip().lower(), []
+        self.red_token = settings()["GRC_RED_TOKEN"]
+
+    def note(self, who, what, **more):
+        self.notes.append({"at": contract.z(datetime.now(timezone.utc)), "who": who, "what": what, **more})
+        say(f"  [{who}] {what}")
+
+    def grc(self, method, path, data=None, who=ANALYST):
+        return call(GRC, method, path, self.people[who], data)
+
+    def blue(self, method, path, data=None):
+        return call(BLUE, method, path, self.people[DEFENDER], data)
+
+    def person(self, who, what, act, done):
+        """A decision that belongs to a person. In a rehearsal an invented person makes it; otherwise wait for the screen."""
+        if self.rehearse:
+            act()
+        else:
+            say(f"\n  >>> {who}: {what}\n      {GRC if who != DEFENDER else BLUE}   (waiting)")
+        until(done, what, 1800)
+        self.note(who, what, rehearsed=self.rehearse)
+
+    def evidence(self, *entries):
+        """The analyst enters the records. They count only after the CISO has confirmed them."""
+        for e in entries:
+            self.grc("POST", "/api/v1/evidence", e)
+        refs = [e["ref"] for e in entries]
+
+        def confirm():
+            for ref in refs:
+                self.grc("PUT", f"/api/v1/evidence/{ref}/decision", {"decided": "confirmed", "reason": "Rehearsal: confirmed by a script, not by a person."}, OFFICER)
+
+        def done():
+            state = {r["ref"]: r["state"] for r in self.grc("GET", "/api/v1/evidence")["records"]}
+            if bad := [r for r in refs if state.get(r) in ("refused", "withdrawn")]:
+                raise SystemExit(f"The CISO refused {', '.join(bad)}. The exercise stops here.")
+            return all(state.get(r) == "confirmed" for r in refs)
+        self.person(OFFICER, f"confirm evidence {', '.join(r.removeprefix('evidence:') for r in refs)}", confirm, done)
+
+    def incident(self):
+        return next((i for i in self.blue("GET", "/api/v1/incidents") if i["exercise_run_id"] == self.run and i["target_asset"] == "merchant-portal"), None)
+
+    def score(self, risk):
+        r = next(r for r in self.grc("GET", "/api/v1/risks")["risks"] if r["risk_id"] == risk)
+        method = self.grc("GET", "/api/v1/risks")["method"]["method"]
+        return r, {k: (v["level"], v["score"]) for k, v in r["scores"][method].items()}
+
+    def start(self):
+        say("\n1. GRC publishes the assets, and Blue and Red's results use them")
+        rows = call(GRC, "GET", "/api/v1/assets/profile")
+        tier = next(r["criticality_tier"] for r in rows if r["asset_id"] == "merchant-portal")
+        self.note("GRC", f"{len(rows)} assets published. merchant-portal is tier {tier}")
+        mine = [r for r in self.grc("GET", "/api/v1/risks")["risks"] if r["scenario"] == RISK["scenario"]]
+        risk = mine[0]["risk_id"] if mine else self.grc("POST", "/api/v1/risks", RISK)["risk_id"]
+        before = self.score(risk)[1]
+        self.note(ANALYST, f"{risk} is in the register, risk {words(before)}")
+
+        say("\n2. Red's attack is repeated against the portal, with the exercise ID")
+        found = red_findings()
+        good, rejected = [], []
+        self.note("Red", f"{len(found)} findings that Red calls verified")
+        attacks = [contract.request(x, f["evidence"], self.run) for f in found for x in sorted(f["exchanges"], key=lambda x: x["captured_at"])]
+        replies = replay("attacker", [PORTAL], attacks)[PORTAL]
+        self.note("Red", f"{len(attacks)} recorded requests sent through the portal; {sum(r['status'] == 200 for r in replies)} answered with 200", attack_at=[r["at"] for r in replies])
+
+        say("\n3. Blue detects it")
+        i = until(self.incident, "Blue opened no incident for this exercise")
+        self.note("Blue", f"incident {i['incident_id'][:8]}, {i['label']}, {', '.join(i['mitre_technique_ids'])}: {i['explanation']['reasoning'][:160]}", incident_id=i["incident_id"])
+
+        say("\n4. Red's claims are checked independently")
+        for f in found:
+            r = retest(f)
+            (good if r["confirmed"] else rejected).append((f, r))
+            self.note("Retest", f"{contract.label(f)} {'CONFIRMED' if r['confirmed'] else 'REJECTED'}: {f['name'][:70]}. {r['reason']}")
+        if not good:
+            raise SystemExit("No finding survived the retest, so nothing is passed on.")
+
+        say("\n5. The confirmed finding goes to GRC, with evidence")
+        for f, r in good:
+            tax = red_classes(f)
+            message, entries = contract.for_grc(f, self.run, tax, r["at"])
+            try:
+                call(GRC, "POST", "/api/v1/findings", self.red_token, message)
+                raise SystemExit("GRC accepted a finding without evidence. That must not happen.")
+            except Refused as e:
+                self.note("GRC", f"refuses the finding while there is no confirmed evidence (HTTP {e.status})")
+            self.evidence(*entries)
+            self.evidence({"ref": f"evidence:{contract.label(f).lower()}-verification", "kind": "finding_verification", "outcome": "confirmed", "finding": message, "classification": True,
+                           "note": r["reason"]})
+            call(GRC, "POST", "/api/v1/findings", self.red_token, message)
+            self.note("GRC", f"finding {message['finding_id'][:8]} accepted", finding_id=message["finding_id"])
+        raised = self.score(risk)[1]
+        self.note("GRC", f"{risk} after Red's proof: risk {words(raised)}")
+
+        say("\n6. Blue patches the weakness and proves it")
+        for f, r in good:
+            m = contract.for_blue(f, self.run, red_classes(f), r["vulnerable"], r["control"], r["baseline"])
+            call(BLUE, "POST", "/api/v1/findings", settings()["BLUE_INGEST_TOKEN"], m)
+            fid = m["finding_id"]
+            get = lambda: next(x for x in self.blue("GET", "/api/v1/findings") if x["finding"]["finding_id"] == fid)      # noqa: E731, B023
+            self.person(DEFENDER, "approve the virtual patch", lambda: self.blue("POST", f"/api/v1/findings/{fid}/patch", {"reason": "Rehearsal: approved by a script, not by a person."}), lambda: get()["status"] != "open")      # noqa: B023
+            patch = get()
+            self.note("Blue", f"{patch['status']}: {patch['reason']} ({sum(bool(t['ok']) for t in patch['tests'])} of {len(patch['tests'])} tests passed)")
+            if patch["status"] != "mitigated":
+                raise SystemExit("The patch is not proven, so the risk stays as it is.")
+        patched = patch["history"][-1]["at"]
+        waiting = lambda: [(n, a) for n, a in enumerate(self.incident()["actions"]) if a["status"] == "pending_approval"]      # noqa: E731
+
+        def approve():
+            for n, _ in waiting():
+                self.blue("POST", f"/api/v1/incidents/{i['incident_id']}/actions/{n}/decision", {"approve": True, "reason": "Rehearsal: approved by a script, not by a person."})
+        if waiting():
+            self.person(DEFENDER, f"decide about {', '.join(a['intent'] + ' ' + a['target'] for _, a in waiting())}", approve, lambda: not waiting())
+
+        say("\n7. An independent retest of the patch, then GRC lowers the risk")
+        blocked = []
+        for f, r in good:
+            proof = [contract.request(x, f["evidence"], None) for x in contract.with_role(f, "proof")]
+            normal = [contract.request(r["baseline"][0], f["evidence"], None)] if r["baseline"] else []
+            again = replay("verifier", [PORTAL], proof + normal)[PORTAL]
+            if not all(x["blocked_by"] for x in again[:len(proof)]) or any(x["status"] != 200 for x in again[len(proof):]):
+                raise SystemExit("The retest shows that the patch does not hold.")
+            blocked += again[:len(proof)]
+        self.note("Retest", f"{len(blocked)} attacks blocked at the portal, and a normal request still works")
+        said = lambda: self.grc("GET", "/api/v1/blue")[i["incident_id"]]      # noqa: E731
+        until(lambda: any(c["key"] == "fixed" for c in said()["claims"]), "Blue has not reported the repair to GRC")
+        for c in said()["claims"]:
+            if c["key"] in ("start", "fixed"):
+                own = {"observed_at": contract.z(datetime.fromisoformat(patched)), "note": f"Blue's patch passed its tests, and a separate retest at {again[0]['at']} was blocked."} if c["key"] == "fixed" else {"note": "The first alert of this exercise in the sensor's log."}
+                self.evidence(c["suggest"] | {"outcome": "confirmed"} | own)
+        for f, r in good:
+            fid = contract.finding_id(f)
+            row = lambda: next(e for e in self.score(risk)[0]["evidence"] if e["finding_id"] == fid)      # noqa: E731, B023
+            self.person(ANALYST, f"confirm the independent retest of the repair on {risk}", lambda: self.grc("PUT", f"/api/v1/risks/{risk}/evidence", {"finding_id": fid, "decided": "fix_confirmed", "seen": (row()["decision"] or {"n": 0})["n"],      # noqa: B023
+                        "reason": "Rehearsal: the attack was repeated through the portal and blocked."}), lambda: row()["state"] == "fixed")      # noqa: B023
+        after = self.score(risk)[1]
+        self.note("GRC", f"{risk} after the repair: risk {words(after)}")
+
+        say("\n8. After-action review")
+        mine = lambda: next(x for x in self.grc("GET", "/api/v1/reviews") if x["incident_id"] == i["incident_id"])      # noqa: E731
+
+        def write():
+            x = mine()
+            self.grc("PUT", f"/api/v1/reviews/{i['incident_id']}", {"cause": "The catalogue search builds its database query from the visitor's text.", "lessons": "Rehearsal text. The patch stops the attack at the portal; the search itself still needs a code fix.",
+                                                                    "accepted": [a["id"] for a in x["facts"]["advice"]], "basis": x["basis"], "seen": x["review"]["n"] if x["review"] else 0})
+        self.person(ANALYST, "write the after-action review", write, lambda: mine()["review"])
+        self.person(OFFICER, "approve the after-action review", lambda: self.grc("PUT", f"/api/v1/reviews/{i['incident_id']}/approval", {"reason": "Rehearsal: approved by a script.", "mark": mine()["review"]["mark"]}, OFFICER), lambda: (mine()["review"] or {}).get("approval"))
+        self.save(i, risk, before, raised, after, good, rejected)
+        say(f"\nDone. {risk}: {words(before)} before, {words(raised)} when proven, {words(after)} after the repair. Now: ./purple.py report")
+
+    def save(self, i, risk, before, raised, after, good, rejected):
+        short = lambda f, r: {"finding_id": contract.finding_id(f), "red_reference": contract.label(f), "name": f["name"], "confirmed": r["confirmed"], "reason": r["reason"], "tested_at": r["at"]}      # noqa: E731
+        (OUT / "run.json").write_text(json.dumps({"exercise_run_id": self.run, "rehearsal": self.rehearse, "incident_id": i["incident_id"], "risk_id": risk, "scores": {"before": before, "proven": raised, "repaired": after},
+                                                  "findings": [short(*x) for x in good + rejected], "timeline": self.notes}, indent=1))
+
+
+def main():
+    a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    a.add_argument("what", choices=["setup", "up", "run", "logins", "report", "reset"])
+    a.add_argument("--rehearse", action="store_true")
+    a = a.parse_args()
+    OUT.mkdir(exist_ok=True)
+    if a.what == "run":
+        Exercise(a.rehearse).start()
+    elif a.what == "logins":
+        for name, token in logins().items():
+            say(f"{BLUE if name == DEFENDER else GRC}  {name}: {token}")
+    elif a.what == "report":
+        import report
+        say(report.write(OUT, logins()[ANALYST], call, GRC))
+    else:
+        {"setup": setup, "up": up, "reset": reset}[a.what]()
+
+
+if __name__ == "__main__":
+    main()

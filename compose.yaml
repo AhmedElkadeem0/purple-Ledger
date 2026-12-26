@@ -1,0 +1,119 @@
+# The three course systems as one enterprise. Each system runs from its own repository; nothing in them is changed.
+# The addresses are the ones GRC publishes in its asset register, so all three systems mean the same machine.
+name: purple-ledger
+
+x-locked: &locked
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  grc:
+    <<: *locked
+    image: purple-ledger-grc
+    build: ${GRC_REPO:-../grc-419}
+    environment:
+      GRC_MODE: integrated          # sample evidence counts for nothing
+      GRC_RED_TOKEN: ${GRC_RED_TOKEN:?run ./purple.py setup}
+      GRC_BLUE_TOKEN: ${GRC_BLUE_TOKEN}
+    ports: ["127.0.0.1:8429:8419"]
+    read_only: true
+    tmpfs: [/tmp]
+    volumes: ["grc:/app/out"]
+    networks: {corp: {ipv4_address: 10.10.0.51}, screens: {}}
+    healthcheck: &web
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8419/health', timeout=2)"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+
+  blue:
+    <<: *locked
+    image: purple-ledger-blue
+    build: ${BLUE_REPO:-../blue-soc-411}
+    depends_on: {grc: {condition: service_healthy}}      # Blue reads the assets from GRC when it starts
+    environment:
+      BLUE_INGEST_TOKEN: ${BLUE_INGEST_TOKEN}
+      BLUE_ANALYST_1: ${BLUE_ANALYST_1}
+      GRC_URL: http://blue:${GRC_BLUE_TOKEN}@10.10.0.51:8419/blue
+      BLUE_WAF_TARGETS: merchant-portal=http://10.10.0.20:8480
+    ports: ["127.0.0.1:8421:8411"]
+    read_only: true
+    tmpfs: [/tmp]
+    volumes: ["blue:/app/out"]
+    networks: {corp: {ipv4_address: 10.10.0.50}, screens: {}}
+    healthcheck:
+      <<: *web
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8411/health', timeout=2)"]
+
+  # merchant-portal: Blue's firewall in front of the store that Red attacked.
+  portal:
+    <<: *locked
+    image: purple-ledger-blue
+    depends_on: {blue: {condition: service_healthy}}
+    command: ["uvicorn", "blue.waf:app", "--host", "0.0.0.0", "--port", "8480", "--no-access-log"]
+    environment: {BLUE_WAF_RULES: /app/out/waf_rules.json, BLUE_WAF_UPSTREAM: "http://store-vulnerable:8000"}
+    read_only: true
+    volumes: ["blue:/app/out:ro"]
+    networks: {corp: {ipv4_address: 10.10.0.20}, target: {}}
+
+  # Suricata, listening on the portal's own network card.
+  sensor:
+    image: purple-ledger-tools
+    build: .
+    depends_on: [portal]
+    network_mode: service:portal
+    cap_drop: [ALL]
+    cap_add: [NET_RAW, NET_ADMIN, SETUID, SETGID, CHOWN, DAC_OVERRIDE]
+    command: ["python", "/purple/tools/sensor.py"]
+    volumes: ["./tools:/purple/tools:ro", "./sensor:/purple/sensor:ro", "eve:/eve"]
+
+  shipper:
+    <<: *locked
+    image: purple-ledger-tools
+    depends_on: [sensor]
+    command: ["python", "-u", "/purple/tools/shipper.py"]
+    environment: {BLUE_INGEST_TOKEN: "${BLUE_INGEST_TOKEN}", BLUE_URL: "http://10.10.0.50:8411"}
+    read_only: true
+    volumes: ["./tools:/purple/tools:ro", "eve:/eve:ro"]
+    networks: {corp: {ipv4_address: 10.10.0.53}}
+
+  # Replays Red's recorded attack. It can reach the portal only, never the internet.
+  attacker:
+    <<: *locked
+    image: purple-ledger-tools
+    command: ["sleep", "infinity"]
+    init: true
+    read_only: true
+    volumes: ["./tools:/purple/tools:ro"]
+    networks: {corp: {ipv4_address: 10.10.0.99}}
+
+  # Checks Red's claims independently, against the vulnerable store and the secure build of the same store.
+  verifier:
+    <<: *locked
+    image: purple-ledger-tools
+    command: ["sleep", "infinity"]
+    init: true
+    read_only: true
+    volumes: ["./tools:/purple/tools:ro"]
+    networks: {corp: {ipv4_address: 10.10.0.98}, target: {}, check: {}}
+
+  store-control:
+    <<: *locked
+    image: purpleledger-store:lab
+    environment: {LAB_VARIANT: control, LAB_DB: /data/store.sqlite3, LAB_COOKIE: pl_control_session, LAB_ASSET_ID: pl-store-control}
+    user: "10001:10001"
+    read_only: true
+    tmpfs: [/tmp]
+    volumes: ["control:/data"]
+    networks: [check, fixtures]
+
+networks:
+  corp:
+    internal: true
+    ipam: {config: [{subnet: 10.10.0.0/24, gateway: 10.10.0.254}]}
+  check: {internal: true}
+  screens: {}
+  target: {external: true, name: purpleledger-target}
+  fixtures: {external: true, name: purpleledger-store_fixtures}
+
+volumes: {grc: {}, blue: {}, eve: {}, control: {}}
