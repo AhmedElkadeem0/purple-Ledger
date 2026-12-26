@@ -43,7 +43,7 @@ Open the Command Center and press **New exercise**. It empties and starts Blue a
 
 The same works in a terminal: `./purple.py new`, or `./purple.py new --rehearse`, then `./purple.py report`. `./purple.py reset` deletes this stack's data.
 
-Blue and GRC share one look with the Command Center on their branches `ui-refresh`. `BLUE_REPO` and `GRC_REPO` in `.env` say which copy of each repository is used.
+Blue and GRC share one look with the Command Center on their `main` branches. `BLUE_REPO` and `GRC_REPO` in `.env` say which copy of each repository is used.
 
 ## What happens
 
