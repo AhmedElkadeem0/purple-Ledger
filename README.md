@@ -40,7 +40,7 @@ You need Docker, Python 3.11 or newer, and the three repositories next to this f
 ./purple.py logins             # usernames and passwords for the Blue and GRC screens. They stay the same
 ```
 
-Open the Command Center and press **New exercise**. It empties and starts Blue and GRC, then follows the attack through all systems. Choose *With people* to make the decisions yourselves, or *Rehearsal* to let a script make them in the name of invented people. When somebody has to decide, the page says who, and links to the right screen. The decision itself is made in Blue or GRC, under that person's login.
+Open the Command Center and press **New exercise**. It empties and starts Blue and GRC, then follows the attack through all systems. Choose *With people* to make the decisions yourselves, or *Rehearsal* to let a script make them in their names. When somebody has to decide, the page says who, and links to the right screen. The decision itself is made in Blue or GRC, under that person's login.
 
 The map moves only when something happens: a request, an alert, a message, a decision, or a system that answers its health check. A request appears when it is answered, and the page then shows the events one after the other, so it can be a few seconds behind. *Watch it again* plays the events of a finished exercise once more and is marked as a recording. Open pages in Blue and GRC update by themselves.
 
@@ -83,7 +83,7 @@ The messages follow `finding.v1.json` in the GRC repository, and `findings.schem
 
 ```sh
 python3 -m unittest tests.test_contract      # 12 checks, no services needed
-python3 tests/failures.py                    # 14 checks on the running stack, after a run
+python3 tests/failures.py                    # 17 checks on the running stack, after a run
 ```
 
 The second one covers repeated, changed and malformed messages, wrong tokens, self-approval, an outage of GRC and an outage of Blue. It adds incidents, so reset afterwards.

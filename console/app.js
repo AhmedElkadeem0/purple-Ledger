@@ -5,7 +5,7 @@ const $ = id => document.getElementById(id);
 const LEVELS = ["Very low", "Low", "Moderate", "High", "Very high"];
 const STEPS = [["GRC", "Context"], ["Red", "Attack"], ["Blue", "Detect"], ["Retest", "Check claims"], ["GRC", "Prove"], ["Blue", "Patch"], ["Retest", "Test patch"], ["GRC", "Review"]];
 const DOING = ["Preparing", "GRC sets the scene", "Red is attacking", "Blue is looking for it", "Red's claims are being checked", "GRC asks for evidence", "Blue closes the hole", "The patch is being tested", "The team looks back"];
-const PERSON = { "Dana Analyst": "GRC", "Omar Officer": "GRC", "Sam Defender": "Blue" };
+const PERSON = { "Mohamed Analyst": "GRC", "Jana Analyst": "GRC", "Omar Officer": "GRC", "Ahmed Defender": "Blue", "Amnah Defender": "Blue" };
 const ICON = {
   GRC: "M4 12l5 5L20 6", Red: "M13 2L5 14h6l-1 8 8-12h-6z", Blue: "M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z", Portal: "M4 5h16v14H4zM4 9h16M7 7v.1M10 7v.1",
   Retest: "M10 4a6 6 0 100 12 6 6 0 000-12M15 15l6 6", Stores: "M4 6c0-4 16-4 16 0v12c0 4-16 4-16 0zM4 6c0 4 16 4 16 0M4 12c0 4 16 4 16 0",
@@ -155,7 +155,7 @@ function turn(s) {
   if (w) {
     const evidence = w.what.startsWith("confirm evidence") ? w.what.slice(17).split(", ").length : 0;
     box.replaceChildren(h("span", null, `${w.who}'s turn`), h("strong", null, evidence ? `Confirm ${evidence} ${evidence === 1 ? "piece" : "pieces"} of evidence` : w.what[0].toUpperCase() + w.what.slice(1)),
-      h("p", { className: "soft" }, `The exercise waits until this person has decided. Username: ${w.who.toLowerCase().replaceAll(" ", ".")}`), h("a", { className: "button", href: w.url, target: "_blank", rel: "noopener" }, `Decide in ${system(w.who)}`));
+      h("p", { className: "soft" }, `The exercise waits for this decision. Sign in as ${[w.who, ...(w.or || [])].map(n => n.toLowerCase().replaceAll(" ", ".")).join(" or ")}`), h("a", { className: "button", href: w.url, target: "_blank", rel: "noopener" }, `Decide in ${system(w.who)}`));
   } else box.replaceChildren(h("strong", null, "Nobody has to decide now"), h("p", { className: "soft" }, s.status === "done" ? "Every decision is recorded under the name of the person who made it." : "Decisions appear here, with a link to the right screen."));
 }
 

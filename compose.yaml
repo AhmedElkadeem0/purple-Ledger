@@ -34,7 +34,8 @@ services:
     environment:
       BLUE_INGEST_TOKEN: ${BLUE_INGEST_TOKEN}
       BLUE_ANALYST_1: ${BLUE_ANALYST_1}      # for the exercise runner
-      BLUE_LOGIN_1: ${BLUE_LOGIN_1:?run ./purple.py setup}      # name and password hash for the screen
+      BLUE_LOGIN_1: ${BLUE_LOGIN_1:?run ./purple.py setup}      # names and password hashes for the screen
+      BLUE_LOGIN_2: ${BLUE_LOGIN_2:?run ./purple.py setup}
       GRC_URL: http://blue:${GRC_BLUE_TOKEN}@10.10.0.51:8419/blue
       BLUE_WAF_TARGETS: merchant-portal=http://10.10.0.20:8480
     ports: ["127.0.0.1:8421:8411"]

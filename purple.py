@@ -4,7 +4,7 @@
   ./purple.py setup            make .env with new tokens and passwords
   ./purple.py up               build and start everything
   ./purple.py run              the whole exercise. It waits wherever a person has to decide on a screen
-  ./purple.py run --rehearse   the same, with the decisions made by invented people, to try it out
+  ./purple.py run --rehearse   the same, with the decisions made by a script, to try it out
   ./purple.py logins           addresses, usernames and passwords of the screens. They stay the same
   ./purple.py console          the Command Center, http://127.0.0.1:8400
   ./purple.py new [--rehearse] reset, up and run in one go
@@ -34,7 +34,9 @@ ENV, OUT = ROOT / ".env", ROOT / "out"
 RED = Path(os.getenv("RED_REPO", ROOT.parent / "artex-capstone"))
 BLUE, GRC = "http://127.0.0.1:8421", "http://127.0.0.1:8429"
 PORTAL, STORE, CONTROL = "10.10.0.20:8480", "store-vulnerable:8000", "store-control:8000"
-ANALYST, OFFICER, DEFENDER = "Dana Analyst", "Omar Officer", "Sam Defender"      # invented
+ANALYST, OFFICER, DEFENDER = "Mohamed Analyst", "Omar Officer", "Ahmed Defender"      # whose turn the exercise names
+DEFENDERS = (DEFENDER, "Amnah Defender")      # Blue analysts
+OFFICE = {ANALYST: "analyst", "Jana Analyst": "analyst", OFFICER: "ciso"}      # GRC logins with their roles
 RISK = {"asset_id": "merchant-portal", "scenario": "An anonymous visitor reads hidden records through the catalogue search of the portal.", "consequence": "Unpublished products and prices leak, and the database behind the portal is exposed.",
         "owner": "Head of Merchant Services", "stride": ["information_disclosure", "tampering"], "cwes": ["CWE-89"], "controls": [], "contained_by": ["block_ip"], "tried": 4, "succeeds": 3,
         "impact": {"confidentiality": 4, "integrity": 3, "availability": 2, "legal": 3}, "version": 0, "reason": "The portal is reachable from outside and has a search field."}
@@ -96,53 +98,61 @@ def until(check, what, seconds=60):
 def passwords():
     """{person: password} for the two screens. Made once and kept, so that a new exercise does not change them."""
     file = OUT / "passwords.json"
-    if not file.exists():
-        letters = "abcdefghjkmnpqrstuvwxyz23456789"
-        made = {name: "-".join("".join(secrets.choice(letters) for _ in range(4)) for _ in range(3)) for name in (DEFENDER, ANALYST, OFFICER)}
-        with open(os.open(file, os.O_WRONLY | os.O_CREAT, 0o600), "w") as f:
-            json.dump(made, f, indent=1)
-    return json.loads(file.read_text())
+    known = json.loads(file.read_text()) if file.exists() else {}
+    new = lambda: "-".join("".join(secrets.choice("abcdefghjkmnpqrstuvwxyz23456789") for _ in range(4)) for _ in range(3))      # noqa: E731
+    people = {name: known.get(name) or new() for name in (*DEFENDERS, *OFFICE)}
+    if people != known:
+        with open(os.open(file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+            json.dump(people, f, indent=1)
+    return people
 
 
 def username(name):
     return name.lower().replace(" ", ".")
 
 
-def signs_in(base, name):
-    try:
-        return bool(call(base, "POST", "/api/v1/login", None, {"username": username(name), "password": passwords()[name]}))
-    except Refused:
-        return False
+def screen(name):
+    return BLUE if name in DEFENDERS else GRC
 
 
-def blue_login():
-    """Put the hash of the Blue analyst's password into .env, in the form Blue reads."""
-    salt = secrets.token_bytes(16)
-    record = f"{salt.hex()}.{hashlib.scrypt(passwords()[DEFENDER].encode(), salt=salt, dklen=32, n=2 ** 14, r=8, p=5).hex()}"
-    lines = [x for x in ENV.read_text().splitlines() if not x.startswith("BLUE_LOGIN_1=")]
-    with open(os.open(ENV, os.O_WRONLY | os.O_TRUNC, 0o600), "w") as f:
-        f.write("\n".join([*lines, f"BLUE_LOGIN_1={DEFENDER}:{record}"]) + "\n")
+def right(password, record):
+    salt, _, known = record.partition(".")
+    return hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt), dklen=32, n=2 ** 14, r=8, p=5).hex() == known
+
+
+def blue_people():
+    """Write Blue's analysts into .env in the form Blue reads: a hash of each password, and the fingerprint of the token this program uses."""
+    have, lines = settings(), {}
+    for n, name in enumerate(DEFENDERS, 1):
+        who, _, record = have.get(f"BLUE_LOGIN_{n}", "").rpartition(":")
+        if who != name or not right(passwords()[name], record):
+            salt = secrets.token_bytes(16)
+            record = f"{salt.hex()}.{hashlib.scrypt(passwords()[name].encode(), salt=salt, dklen=32, n=2 ** 14, r=8, p=5).hex()}"
+        lines[f"BLUE_LOGIN_{n}"] = f"{name}:{record}"
+    tokens = logins()
+    token = tokens.setdefault(DEFENDER, secrets.token_urlsafe(32))
+    lines["BLUE_ANALYST_1"] = f"{DEFENDER}:{hashlib.sha256(token.encode()).hexdigest()}"
+    if any(have.get(k) != v for k, v in lines.items()):
+        keep_logins(tokens)
+        kept = [x for x in ENV.read_text().splitlines() if x.partition("=")[0] not in lines]
+        with open(os.open(ENV, os.O_WRONLY | os.O_TRUNC, 0o600), "w") as f:
+            f.write("\n".join([*kept, *(f"{k}={v}" for k, v in lines.items())]) + "\n")
 
 
 def setup():
     OUT.mkdir(exist_ok=True)
-    if ENV.exists():
-        if "BLUE_LOGIN_1" not in settings() or not (OUT / "passwords.json").exists():
-            blue_login()
-        return say(".env exists already.")
-    new, token = lambda: secrets.token_urlsafe(32), secrets.token_urlsafe(32)
-    text = (f"GRC_RED_TOKEN={new()}\nGRC_BLUE_TOKEN={new()}\nBLUE_INGEST_TOKEN={new()}\n"
-            f"BLUE_ANALYST_1={DEFENDER}:{hashlib.sha256(token.encode()).hexdigest()}\nBLUE_REPO={ROOT.parent / 'blue-soc-411'}\nGRC_REPO={ROOT.parent / 'grc-419'}\n")
-    with open(os.open(ENV, os.O_WRONLY | os.O_CREAT, 0o600), "w") as f:
-        f.write(text)
-    keep_logins({DEFENDER: token})
-    blue_login()
-    say("Made .env with new tokens and passwords.")
+    if made := not ENV.exists():
+        new = lambda: secrets.token_urlsafe(32)      # noqa: E731
+        with open(os.open(ENV, os.O_WRONLY | os.O_CREAT, 0o600), "w") as f:
+            f.write(f"GRC_RED_TOKEN={new()}\nGRC_BLUE_TOKEN={new()}\nBLUE_INGEST_TOKEN={new()}\nBLUE_REPO={ROOT.parent / 'blue-soc-411'}\nGRC_REPO={ROOT.parent / 'grc-419'}\n")
+    blue_people()
+    say("Made .env with new tokens and passwords." if made else ".env exists already.")
 
 
 def logins():
     """{person: token}, with which this program calls Blue and GRC. People use a password."""
-    return json.loads((OUT / "logins.json").read_text())
+    file = OUT / "logins.json"
+    return json.loads(file.read_text()) if file.exists() else {}
 
 
 def keep_logins(people):
@@ -155,7 +165,7 @@ def up():
     compose("up", "-d", "--build", "--wait", "grc", "blue")
     compose("up", "-d")
     people = logins()
-    for name, role in ((ANALYST, "analyst"), (OFFICER, "ciso")):
+    for name, role in OFFICE.items():
         try:
             if name in people and call(GRC, "GET", "/api/v1/me", people[name]):
                 continue
@@ -163,12 +173,8 @@ def up():
             pass
         out = compose("exec", "-T", "grc", "python", "-m", "grc.people", "add", name, role, capture_output=True).stdout
         people[name] = next(w for w in out.split() if re.fullmatch(r"[\w-]{43}", w))
+        compose("exec", "-T", "grc", "python", "-m", "grc.people", "password", name, input=passwords()[name] + "\n", capture_output=True)
     keep_logins(people)
-    for name in (ANALYST, OFFICER):
-        if not signs_in(GRC, name):
-            compose("exec", "-T", "grc", "python", "-m", "grc.people", "password", name, input=passwords()[name] + "\n", capture_output=True)
-    if wrong := [n for n in (DEFENDER, ANALYST, OFFICER) if not signs_in(BLUE if n == DEFENDER else GRC, n)]:
-        raise SystemExit(f"The password of {', '.join(wrong)} does not work.")
     compose("exec", "-T", "attacker", "python", "-c", f"import time,http.client as h\nfor _ in range(40):\n try:\n  c=h.HTTPConnection('{PORTAL}',timeout=2);c.request('GET','/health');assert c.getresponse().status==200;break\n except Exception: time.sleep(1)\nelse: raise SystemExit('the portal does not answer')")
     until(lambda: "Engine started" in compose("logs", "sensor", capture_output=True).stdout, "Suricata did not start")
     say(f"Ready. Blue: {BLUE}   GRC: {GRC}   Passwords: ./purple.py logins")
@@ -179,8 +185,7 @@ def reset():
     compose("--profile", "*", "down", "-v")
     for name in ("run.json", "report.html", "state.json"):
         (OUT / name).unlink(missing_ok=True)
-    people = logins() if (OUT / "logins.json").exists() else {}
-    keep_logins({k: v for k, v in people.items() if k == DEFENDER})
+    keep_logins({k: v for k, v in logins().items() if k == DEFENDER})
 
 
 # ---- Red --------------------------------------------------------------------
@@ -288,16 +293,18 @@ class Exercise:
     def blue(self, method, path, data=None):
         return call(BLUE, method, path, self.people[DEFENDER], data)
 
-    def person(self, who, what, act, done, page):
-        """A decision that belongs to a person. In a rehearsal an invented person makes it; otherwise wait for the screen."""
+    def person(self, who, what, act, done, page, by=None):
+        """A decision that belongs to a person. In a rehearsal a script makes it; otherwise wait for the screen. A colleague with the same role may decide too, so `by()` reads the name from the system."""
         if self.rehearse:
             act()
         else:
-            url = f"{GRC if who != DEFENDER else BLUE}/#{page}"
+            url = f"{screen(who)}/#{page}"
+            role = DEFENDERS if who in DEFENDERS else [n for n, r in OFFICE.items() if r == OFFICE[who]]
             say(f"\n  >>> {who}: {what}\n      {url}   (waiting)")
-            self.show(waiting={"who": who, "what": what, "url": url, "since": contract.z(datetime.now(timezone.utc))})
+            self.show(waiting={"who": who, "or": [n for n in role if n != who], "what": what, "url": url, "since": contract.z(datetime.now(timezone.utc))})
         until(done, what, 1800)
         self.show(waiting=None)
+        who = by() if by else who
         verb, rest = what.split(" ", 1)
         self.note(who, f"{({'confirm': 'confirmed', 'approve': 'approved', 'decide': 'decided', 'write': 'wrote'}[verb])} {rest}", rehearsed=self.rehearse)
 
@@ -397,7 +404,7 @@ class Exercise:
             self.event("Red", f"{contract.label(f)} handed to Blue, with the requests that prove it", to="Blue", kind="message")
             fid = m["finding_id"]
             get = lambda: next(x for x in self.blue("GET", "/api/v1/findings") if x["finding"]["finding_id"] == fid)      # noqa: E731, B023
-            self.person(DEFENDER, "approve the virtual patch", lambda: self.blue("POST", f"/api/v1/findings/{fid}/patch", {"reason": "Rehearsal: approved by a script, not by a person."}), lambda: get()["status"] != "open", "incidents")      # noqa: B023
+            self.person(DEFENDER, "approve the virtual patch", lambda: self.blue("POST", f"/api/v1/findings/{fid}/patch", {"reason": "Rehearsal: approved by a script, not by a person."}), lambda: get()["status"] != "open", "incidents", lambda: get()["history"][-1]["by"])      # noqa: B023
             patch = get()
             self.note("Blue", f"{patch['status']}: {patch['reason']} ({sum(bool(t['ok']) for t in patch['tests'])} of {len(patch['tests'])} tests passed)", to="Portal", kind="patch")
             self.fact(patch=patch["status"], tests_passed=sum(bool(t["ok"]) for t in patch["tests"]), tests=len(patch["tests"]))
@@ -410,7 +417,8 @@ class Exercise:
             for n, _ in waiting():
                 self.blue("POST", f"/api/v1/incidents/{i['incident_id']}/actions/{n}/decision", {"approve": True, "reason": "Rehearsal: approved by a script, not by a person."})
         if waiting():
-            self.person(DEFENDER, f"decide about {', '.join(a['intent'] + ' ' + a['target'] for _, a in waiting())}", approve, lambda: not waiting(), "incidents")
+            self.person(DEFENDER, f"decide about {', '.join(a['intent'] + ' ' + a['target'] for _, a in waiting())}", approve, lambda: not waiting(), "incidents",
+                        lambda: next(e["analyst"] for e in self.blue("GET", "/api/v1/activity?people=true")["entries"] if e["what"] == "human_decision"))
 
         self.step(7, "An independent retest of the patch, then GRC lowers the risk")
         blocked = []
@@ -435,7 +443,7 @@ class Exercise:
             fid = contract.finding_id(f)
             row = lambda: next(e for e in self.score(risk)[0]["evidence"] if e["finding_id"] == fid)      # noqa: E731, B023
             self.person(ANALYST, f"confirm the independent retest of the repair on {risk}", lambda: self.grc("PUT", f"/api/v1/risks/{risk}/evidence", {"finding_id": fid, "decided": "fix_confirmed", "seen": (row()["decision"] or {"n": 0})["n"],      # noqa: B023
-                        "reason": "Rehearsal: the attack was repeated through the portal and blocked."}), lambda: row()["state"] == "fixed", "risks")      # noqa: B023
+                        "reason": "Rehearsal: the attack was repeated through the portal and blocked."}), lambda: row()["state"] == "fixed", "risks", lambda: row()["decision"]["who"])      # noqa: B023
         after = self.score(risk)[1]
         self.risk(after)
         self.note("GRC", f"{risk} after the repair: risk {words(after)}")
@@ -447,7 +455,7 @@ class Exercise:
             x = mine()
             self.grc("PUT", f"/api/v1/reviews/{i['incident_id']}", {"cause": "The catalogue search builds its database query from the visitor's text.", "lessons": "Rehearsal text. The patch stops the attack at the portal; the search itself still needs a code fix.",
                                                                     "accepted": [a["id"] for a in x["facts"]["advice"]], "basis": x["basis"], "seen": x["review"]["n"] if x["review"] else 0})
-        self.person(ANALYST, "write the after-action review", write, lambda: mine()["review"], "reviews")
+        self.person(ANALYST, "write the after-action review", write, lambda: mine()["review"], "reviews", lambda: mine()["review"]["who"])
         self.person(OFFICER, "approve the after-action review", lambda: self.grc("PUT", f"/api/v1/reviews/{i['incident_id']}/approval", {"reason": "Rehearsal: approved by a script.", "mark": mine()["review"]["mark"]}, OFFICER), lambda: (mine()["review"] or {}).get("approval"), "reviews")
         self.show(status="done", finished_at=contract.z(datetime.now(timezone.utc)))
         self.save(i, risk, before, raised, after, good, rejected)
@@ -499,9 +507,9 @@ def main():
         import console
         console.serve()
     elif a.what == "logins":
-        say(f"{'Screen':<24}{'Username':<16}Password")
+        say(f"{'Screen':<24}{'Username':<18}Password")
         for name, password in passwords().items():
-            say(f"{BLUE if name == DEFENDER else GRC:<24}{username(name):<16}{password}")
+            say(f"{screen(name):<24}{username(name):<18}{password}")
     elif a.what == "report":
         import report
         say(report.write(OUT, logins()[ANALYST], call, GRC))
