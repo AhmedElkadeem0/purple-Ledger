@@ -17,7 +17,7 @@ PORT, OUT, PAGES = 8400, ROOT / "out", ROOT / "console"
 SYSTEMS = {"red": ("http://127.0.0.1:8787", "/"), "blue": ("http://127.0.0.1:8421", "/health"), "grc": ("http://127.0.0.1:8429", "/health")}
 FILES = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "text/javascript"), "/style.css": ("style.css", "text/css"),
          "/Geist-Variable.woff2": ("Geist-Variable.woff2", "font/woff2"), "/GeistMono-Variable.woff2": ("GeistMono-Variable.woff2", "font/woff2")}
-alive, lock, job = {}, threading.Lock(), {"process": None}
+alive, beats, lock, job = {}, {}, threading.Lock(), {"process": None}
 
 
 def watch():
@@ -26,6 +26,7 @@ def watch():
             try:
                 with urllib.request.urlopen(url + path, timeout=2) as r:
                     alive[name] = r.status == 200
+                    beats[name] = beats.get(name, 0) + alive[name]      # the pulse on the map: this system answered just now
             except OSError:
                 alive[name] = False
         time.sleep(3)
@@ -54,7 +55,7 @@ def state():
         found = {"status": "failed", "problem": "The last start was interrupted."}
     if found["status"] == "running" and not running(found.get("pid")):
         found |= {"status": "failed", "waiting": None, "problem": "The exercise stopped before it was finished."}
-    return found | {"systems": {k: {"url": v[0], "up": alive.get(k)} for k, v in SYSTEMS.items()}, "report": (OUT / "run.json").exists()}
+    return found | {"systems": {k: {"url": v[0], "up": alive.get(k), "beat": beats.get(k, 0)} for k, v in SYSTEMS.items()}, "report": (OUT / "run.json").exists()}
 
 
 def start(rehearse):
@@ -92,6 +93,8 @@ class Page(BaseHTTPRequestHandler):
             self.answer(200, (PAGES / name).read_bytes(), kind)
         elif self.path == "/api/state":
             self.answer(200, state())
+        elif self.path == "/api/stream":
+            self.stream()
         elif self.path == "/report" and (OUT / "run.json").exists():
             import purple
             import report
@@ -101,6 +104,25 @@ class Page(BaseHTTPRequestHandler):
                 self.answer(503, b"GRC does not answer, so the report cannot be written now.", "text/plain")
         else:
             self.answer(404, {"detail": "not found"})
+
+    def stream(self):
+        """Send the state whenever something in it changes, until the page is closed."""
+        self.send_response(200)
+        for k, v in {"Content-Type": "text/event-stream", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}.items():
+            self.send_header(k, v)
+        self.end_headers()
+        last, quiet = None, 0
+        try:
+            while True:
+                now = json.dumps(state())
+                if now != last or quiet > 50:
+                    self.wfile.write(f"data: {now}\n\n".encode())
+                    self.wfile.flush()
+                    last, quiet = now, 0
+                quiet += 1
+                time.sleep(.2)
+        except OSError:
+            pass
 
     def do_POST(self):
         # Another website cannot send this header without our consent, so it cannot start or delete an exercise.

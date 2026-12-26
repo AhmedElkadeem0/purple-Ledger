@@ -22,6 +22,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
@@ -164,15 +165,33 @@ def red_classes(f):
     return tax
 
 
-def replay(who, hosts, requests):
-    out = compose("exec", "-T", who, "python", "/purple/tools/replay.py", input=json.dumps({"hosts": hosts, "requests": requests}), capture_output=True).stdout
-    return json.loads(out)
+def red_reads_assets(run):
+    """Red's own GRC client fetches the assets and ranks them (API-01). Returns [(rank, tier, asset)]."""
+    out = subprocess.run([sys.executable, "-m", "capstone.grc_client", "pull", "--grc-url", GRC, "--exercise-run-id", run], cwd=RED, check=True, capture_output=True, text=True, timeout=60,
+                         env=os.environ | {"PYTHONDONTWRITEBYTECODE": "1"}).stdout
+    return [(int(n), int(tier), asset) for n, tier, asset in re.findall(r"^(\d+)\. \[(\d)\] (\S+) \(", out, re.M)]
 
 
-def retest(f):
+def replay(who, hosts, requests, seen=None, pace=0):
+    """Send the requests from one of the lab machines. `seen(answer)` is called for each one the moment it is answered."""
+    job = json.dumps({"hosts": hosts, "requests": requests, "live": bool(seen), "pace": pace})
+    with subprocess.Popen(["docker", "compose", "exec", "-T", who, "python", "/purple/tools/replay.py"], cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as p:
+        p.stdin.write(job)
+        p.stdin.close()
+        for line in p.stdout:
+            answer = json.loads(line)
+            if seen and "host" in answer:
+                seen(answer)
+    if p.returncode:
+        raise SystemExit(f"The requests from {who} could not be sent.")
+    return answer
+
+
+def retest(f, seen=None):
     """Repeat Red's proof independently, on the vulnerable store and on the secure build."""
     proof, normal = contract.with_role(f, "proof"), [x for x in contract.with_role(f, "baseline") if x["status"] == 200]
-    replies = replay("verifier", [STORE, CONTROL], [contract.request(x, f["evidence"]) for x in proof + normal])
+    requests = [contract.request(x, f["evidence"]) for x in proof + normal]
+    replies = replay("verifier", [STORE, CONTROL], requests, seen and (lambda a: seen(requests[a["n"]], a)), .25 if seen else 0)
     n, bad, safe = len(proof), replies[STORE], replies[CONTROL]
     ok, why = contract.judge(proof, bad[:n], safe[:n], list(zip(bad[n:], safe[n:])))
     return {"confirmed": ok, "reason": why, "at": max(r["at"] for r in bad), "vulnerable": bad[:n], "control": safe[:n], "baseline": (normal[0], bad[n]) if normal else None}
@@ -185,7 +204,7 @@ class Exercise:
         self.rehearse, self.people = rehearse, logins()
         self.run, self.notes = settings(RED / ".env")["ARTEX_EXERCISE_RUN_ID"].strip().lower(), []
         self.red_token = settings()["GRC_RED_TOKEN"]
-        self.state = {"status": "running", "pid": os.getpid(), "rehearsal": rehearse, "exercise_run_id": self.run, "started_at": contract.z(datetime.now(timezone.utc)), "step": 0, "waiting": None, "risk": [], "findings": [], "facts": {}, "timeline": self.notes}
+        self.state = {"status": "running", "pid": os.getpid(), "rehearsal": rehearse, "exercise_run_id": self.run, "started_at": contract.z(datetime.now(timezone.utc)), "step": 0, "waiting": None, "risk": [], "findings": [], "facts": {}, "timeline": self.notes, "events": []}
 
     def show(self, **more):
         """Keep the state for the Command Center. Written in one move, so that nobody reads half a file."""
@@ -201,11 +220,25 @@ class Exercise:
 
     def risk(self, scores):
         """The risk now, at the step the exercise has reached."""
-        self.show(risk=[*self.state["risk"], {"step": self.state["step"], "level": scores["residual"][0]}])
+        self.event("GRC", f"The risk on merchant-portal is {words(scores)}", kind="risk", level=scores["residual"][0])
+        self.show(risk=[*self.state["risk"], {"step": self.state["step"], "level": scores["residual"][0], "n": len(self.state["events"])}])
 
-    def note(self, who, what, **more):
-        self.notes.append({"at": contract.z(datetime.now(timezone.utc)), "who": who, "what": what, "step": self.state["step"], **more})
+    def event(self, who, what, to=None, kind="note", at=None, **more):
+        """One thing that really happened, for the live map. `to` is the system that received it."""
+        self.state["events"].append({"at": at or contract.z(datetime.now(timezone.utc)), "step": self.state["step"], "who": who, "to": to, "kind": kind, "what": what[:400], **more})
         self.show()
+
+    def request(self, who, to):
+        """Report one request of a replay the moment it is answered."""
+        def seen(x, answer):
+            path = urllib.parse.unquote_plus(x["target"])
+            self.event(who, f"{x['method']} {path[:160]}", to=to, kind="request", at=answer["at"], status=answer["status"], blocked=answer["blocked"], control=answer["host"] == CONTROL)
+        return seen
+
+    def note(self, who, what, to=None, kind="note", **more):
+        """One line of the record, which is also an event."""
+        self.notes.append({"at": contract.z(datetime.now(timezone.utc)), "who": who, "what": what, "step": self.state["step"], **more})
+        self.event(who, what, to, kind, **({"confirmed": more["confirmed"]} if "confirmed" in more else {}))
         say(f"  [{who}] {what}")
 
     def grc(self, method, path, data=None, who=ANALYST):
@@ -253,10 +286,17 @@ class Exercise:
         return r, {k: (v["level"], v["score"]) for k, v in r["scores"][method].items()}
 
     def start(self):
-        self.step(1, "GRC publishes the assets, and Blue and Red's results use them")
+        self.step(1, "GRC publishes the assets, and Blue and Red read them")
         rows = call(GRC, "GET", "/api/v1/assets/profile")
         tier = next(r["criticality_tier"] for r in rows if r["asset_id"] == "merchant-portal")
-        self.note("GRC", f"{len(rows)} assets published. merchant-portal is tier {tier}")
+        self.note("GRC", f"{len(rows)} assets published. merchant-portal is tier {tier}", to="Blue", kind="message")
+        ranked = red_reads_assets(self.run)
+        place = next((n for n, _, asset in ranked if asset == "merchant-portal"), None)
+        if len(ranked) != len(rows) or not place:
+            raise SystemExit("Red did not read the same assets that GRC published.")
+        self.event("GRC", f"The same {len(rows)} assets go to Red", to="Red", kind="message")
+        self.note("Red", f"read the {len(ranked)} assets and ranked them by importance: {', '.join(a for _, _, a in ranked[:3])} first, merchant-portal is number {place}. This exercise repeats Red's recorded proof, which is on merchant-portal")
+        self.fact(ranked=[{"asset": a, "tier": t} for _, t, a in ranked], place=place)
         mine = [r for r in self.grc("GET", "/api/v1/risks")["risks"] if r["scenario"] == RISK["scenario"]]
         risk = mine[0]["risk_id"] if mine else self.grc("POST", "/api/v1/risks", RISK)["risk_id"]
         before = self.score(risk)[1]
@@ -269,21 +309,25 @@ class Exercise:
         good, rejected = [], []
         self.note("Red", f"{len(found)} findings that Red calls verified")
         attacks = [contract.request(x, f["evidence"], self.run) for f in found for x in sorted(f["exchanges"], key=lambda x: x["captured_at"])]
-        replies = replay("attacker", [PORTAL], attacks)[PORTAL]
+        report = self.request("Red", "Portal")
+        replies = replay("attacker", [PORTAL], attacks, lambda a: report(attacks[a["n"]], a), .8)[PORTAL]
         self.note("Red", f"{len(attacks)} recorded requests sent through the portal; {sum(r['status'] == 200 for r in replies)} answered with 200", attack_at=[r["at"] for r in replies])
         self.fact(claims=len(found), requests=len(attacks))
 
         self.step(3, "Blue detects it")
         i = until(self.incident, "Blue opened no incident for this exercise")
-        self.note("Blue", f"incident {i['incident_id'][:8]}, {i['label']}, {', '.join(i['mitre_technique_ids'])}: {i['explanation']['reasoning'].split(' Model:')[0]}", incident_id=i["incident_id"])
+        self.note("Blue", f"incident {i['incident_id'][:8]}, {i['label']}, {', '.join(i['mitre_technique_ids'])}: {i['explanation']['reasoning'].split(' Model:')[0]}", to="Blue", kind="alert", incident_id=i["incident_id"])
         self.fact(incident_id=i["incident_id"], techniques=i["mitre_technique_ids"])
+
+        until(lambda: i["incident_id"] in self.grc("GET", "/api/v1/blue"), "Blue's incident did not reach GRC")
+        self.event("Blue", "The incident report has arrived in GRC", to="GRC", kind="message")
 
         self.step(4, "Red's claims are checked independently")
         for f in found:
-            r = retest(f)
+            r = retest(f, self.request("Retest", "Stores"))
             (good if r["confirmed"] else rejected).append((f, r))
             self.show(findings=[self.short(*x) for x in good + rejected])
-            self.note("Retest", f"{contract.label(f)} {'CONFIRMED' if r['confirmed'] else 'REJECTED'}: {f['name']}. {r['reason']}")
+            self.note("Retest", f"{contract.label(f)} {'CONFIRMED' if r['confirmed'] else 'REJECTED'}: {f['name']}. {r['reason']}", kind="verdict", confirmed=r["confirmed"])
         if not good:
             raise SystemExit("No finding survived the retest, so nothing is passed on.")
 
@@ -295,12 +339,12 @@ class Exercise:
                 call(GRC, "POST", "/api/v1/findings", self.red_token, message)
                 raise SystemExit("GRC accepted a finding without evidence. That must not happen.")
             except Refused as e:
-                self.note("GRC", f"refuses the finding while there is no confirmed evidence (HTTP {e.status})")
+                self.note("GRC", f"refuses the finding while there is no confirmed evidence (HTTP {e.status})", kind="refused")
             self.evidence(*entries)
             self.evidence({"ref": f"evidence:{contract.label(f).lower()}-verification", "kind": "finding_verification", "outcome": "confirmed", "finding": message, "classification": True,
                            "note": r["reason"]})
             call(GRC, "POST", "/api/v1/findings", self.red_token, message)
-            self.note("GRC", f"finding {message['finding_id'][:8]} accepted", finding_id=message["finding_id"])
+            self.note("GRC", f"finding {message['finding_id'][:8]} accepted", kind="accepted", finding_id=message["finding_id"])
         raised = self.score(risk)[1]
         self.risk(raised)
         self.note("GRC", f"{risk} after Red's proof: risk {words(raised)}")
@@ -309,11 +353,12 @@ class Exercise:
         for f, r in good:
             m = contract.for_blue(f, self.run, red_classes(f), r["vulnerable"], r["control"], r["baseline"])
             call(BLUE, "POST", "/api/v1/findings", settings()["BLUE_INGEST_TOKEN"], m)
+            self.event("Red", f"{contract.label(f)} handed to Blue, with the requests that prove it", to="Blue", kind="message")
             fid = m["finding_id"]
             get = lambda: next(x for x in self.blue("GET", "/api/v1/findings") if x["finding"]["finding_id"] == fid)      # noqa: E731, B023
             self.person(DEFENDER, "approve the virtual patch", lambda: self.blue("POST", f"/api/v1/findings/{fid}/patch", {"reason": "Rehearsal: approved by a script, not by a person."}), lambda: get()["status"] != "open", "incidents")      # noqa: B023
             patch = get()
-            self.note("Blue", f"{patch['status']}: {patch['reason']} ({sum(bool(t['ok']) for t in patch['tests'])} of {len(patch['tests'])} tests passed)")
+            self.note("Blue", f"{patch['status']}: {patch['reason']} ({sum(bool(t['ok']) for t in patch['tests'])} of {len(patch['tests'])} tests passed)", to="Portal", kind="patch")
             self.fact(patch=patch["status"], tests_passed=sum(bool(t["ok"]) for t in patch["tests"]), tests=len(patch["tests"]))
             if patch["status"] != "mitigated":
                 raise SystemExit("The patch is not proven, so the risk stays as it is.")
@@ -331,7 +376,8 @@ class Exercise:
         for f, r in good:
             proof = [contract.request(x, f["evidence"], None) for x in contract.with_role(f, "proof")]
             normal = [contract.request(r["baseline"][0], f["evidence"], None)] if r["baseline"] else []
-            again = replay("verifier", [PORTAL], proof + normal)[PORTAL]
+            report = self.request("Retest", "Portal")
+            again = replay("verifier", [PORTAL], proof + normal, lambda a, sent=proof + normal: report(sent[a["n"]], a), .7)[PORTAL]      # noqa: B023
             if not all(x["blocked_by"] for x in again[:len(proof)]) or any(x["status"] != 200 for x in again[len(proof):]):
                 raise SystemExit("The retest shows that the patch does not hold.")
             blocked += again[:len(proof)]
@@ -339,6 +385,7 @@ class Exercise:
         self.fact(blocked=len(blocked))
         said = lambda: self.grc("GET", "/api/v1/blue")[i["incident_id"]]      # noqa: E731
         until(lambda: any(c["key"] == "fixed" for c in said()["claims"]), "Blue has not reported the repair to GRC")
+        self.event("Blue", "The report of the repair has arrived in GRC", to="GRC", kind="message")
         for c in said()["claims"]:
             if c["key"] in ("start", "fixed"):
                 own = {"observed_at": contract.z(datetime.fromisoformat(patched)), "note": f"Blue's patch passed its tests, and a separate retest at {again[0]['at']} was blocked."} if c["key"] == "fixed" else {"note": "The first alert of this exercise in the sensor's log."}

@@ -20,6 +20,7 @@ flowchart LR
   BLUE[Blue<br>detects and patches]
   TEST[Independent retest]
   GRC -- "API-01 assets" --> BLUE
+  GRC -- "API-01 assets" --> RED
   RED --> ATT -- "API-02 exercise ID" --> FW --> STORE
   FW -.-> SENSOR -- alerts --> BLUE
   RED --> TEST --> STORE
@@ -41,14 +42,16 @@ You need Docker, Python 3.11 or newer, and the three repositories next to this f
 
 Open the Command Center and press **New exercise**. It empties and starts Blue and GRC, then follows the attack through all systems. Choose *With people* to make the decisions yourselves, or *Rehearsal* to let a script make them in the name of invented people. When somebody has to decide, the page says who, and links to the right screen. The decision itself is made in Blue or GRC, under that person's login.
 
+The map moves only when something happens: a request, an alert, a message, a decision, or a system that answers its health check. A request appears when it is answered, and the page then shows the events one after the other, so it can be a few seconds behind. *Watch it again* plays the events of a finished exercise once more and is marked as a recording. Open pages in Blue and GRC update by themselves.
+
 The same works in a terminal: `./purple.py new`, or `./purple.py new --rehearse`, then `./purple.py report`. `./purple.py reset` deletes this stack's data.
 
 Blue and GRC share one look with the Command Center on their `main` branches. `BLUE_REPO` and `GRC_REPO` in `.env` say which copy of each repository is used.
 
 ## What happens
 
-1. GRC publishes ten assets. Blue loads them when it starts.
-2. Red's recorded requests are sent again through the portal, each with the exercise ID.
+1. GRC publishes ten assets. Blue loads them when it starts. Red's own GRC client reads them too and ranks them by importance. The ranking does not choose the target of this exercise: Red's proof was recorded earlier, on merchant-portal.
+2. Red's recorded requests are sent again through the portal, one after the other, each with the exercise ID.
 3. Suricata raises alerts, and Blue opens an incident with an explanation.
 4. Red's claims are tested by someone else. The attack must give exactly the answer that Red recorded, and must **not** work on the secure build of the same store.
 5. GRC refuses the finding until an analyst has entered evidence and a CISO has confirmed it. Then the risk rises.

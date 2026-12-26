@@ -1,11 +1,12 @@
 """Send recorded requests exactly as given and report what came back. Reads JSON on stdin, writes JSON on stdout.
 
-It contacts only the lab names and addresses below.
+It contacts only the lab names and addresses below. With "live", each answer is also reported on a line of its own as soon as it arrives.
 """
 import hashlib
 import http.client
 import json
 import sys
+import time
 from datetime import datetime, timezone
 
 LAB = {"store-vulnerable:8000", "store-control:8000", "10.10.0.20:8480"}
@@ -24,4 +25,12 @@ def send(host, x):
 
 if __name__ == "__main__":
     job = json.load(sys.stdin)
-    json.dump({host: [send(host, x) for x in job["requests"]] for host in job["hosts"]}, sys.stdout)
+    out = {}
+    for host in job["hosts"]:
+        for n, x in enumerate(job["requests"]):
+            answer = send(host, x)
+            out.setdefault(host, []).append(answer)
+            if job.get("live"):
+                print(json.dumps({"host": host, "n": n, "at": answer["at"], "status": answer["status"], "blocked": bool(answer["blocked_by"])}), flush=True)
+                time.sleep(min(float(job.get("pace", 0)), 2))
+    json.dump(out, sys.stdout)

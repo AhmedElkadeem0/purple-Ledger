@@ -11,31 +11,35 @@
 <body>
 <header class="suite">
   <a class="brand" href="/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17h5V7h8v10h5"/></svg>Purple Ledger</a>
-  <nav aria-label="Systems"><a href="/" aria-current="page">Command Center</a><a data-system="red">Red</a><a data-system="blue">Blue</a><a data-system="grc">GRC</a></nav>
+  <span id="live" hidden><b></b><time id="clock"></time></span><nav aria-label="Systems"><a href="/" aria-current="page">Command Center</a><a data-system="red">Red</a><a data-system="blue">Blue</a><a data-system="grc">GRC</a></nav>
   <div class="actions"><a id="report" href="/report" target="_blank" rel="noopener" hidden>Open report</a><button id="new" type="button">New exercise</button></div>
 </header>
 
 <main>
-  <section class="lead">
-    <div>
-      <p id="status" role="status"></p>
-      <h1 id="headline"></h1>
-      <p id="detail" class="soft"></p>
+  <section class="room" aria-labelledby="headline">
+    <div class="lead">
+      <div>
+        <p id="status" role="status"></p>
+        <h1 id="headline"></h1>
+        <p id="detail" class="soft"></p>
+      </div>
+      <button id="replay" type="button" hidden>Watch it again</button>
     </div>
+    <div class="scroll"><svg id="map" viewBox="0 0 1200 492" role="img" aria-label="Map of the exercise: GRC, Red, the portal, Blue, the independent retest and the stores"></svg></div>
+    <ol id="steps" aria-label="Steps of the exercise"></ol>
+  </section>
+
+  <div class="trio">
+    <section aria-labelledby="feed-title"><h2 id="feed-title">Live feed</h2><ol id="feed" tabindex="0" aria-label="Everything that happened, newest first"></ol></section>
+    <section id="risk" aria-labelledby="risk-title"><h2 id="risk-title">Risk</h2><div id="gauge"></div></section>
     <aside id="turn" aria-live="polite"></aside>
-  </section>
-
-  <section class="board" aria-labelledby="board-title">
-    <h2 id="board-title">The exercise, step by step</h2>
-    <div class="scroll"><div id="board"></div></div>
-  </section>
-
-  <div class="pair">
-    <section aria-labelledby="claims-title"><h2 id="claims-title">Red's claims, checked</h2><div id="claims"></div></section>
-    <section aria-labelledby="numbers-title"><h2 id="numbers-title">What was proven</h2><dl id="numbers"></dl></section>
   </div>
 
-  <section aria-labelledby="record-title"><h2 id="record-title">Record</h2><ol id="record"></ol></section>
+  <div class="trio lower">
+    <section aria-labelledby="claims-title"><h2 id="claims-title">Red's claims, checked</h2><div id="claims"></div></section>
+    <section aria-labelledby="numbers-title"><h2 id="numbers-title">What was proven</h2><dl id="numbers"></dl></section>
+    <section aria-labelledby="rank-title"><h2 id="rank-title">What GRC told Red to protect first</h2><ol id="rank"></ol></section>
+  </div>
 </main>
 
 <dialog id="ask" aria-labelledby="ask-title">
