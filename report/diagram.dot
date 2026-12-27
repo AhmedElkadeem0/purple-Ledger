@@ -1,0 +1,28 @@
+digraph purpleledger {
+  rankdir=LR;
+  bgcolor="transparent";
+  node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=10,
+        color="#17497f", penwidth=1.1, margin="0.12,0.07"];
+  edge [fontname="Helvetica", fontsize=8.5, color="#555", penwidth=1.0, arrowsize=0.7];
+
+  GRC   [label="GRC · LEDGEX\nassets · evidence · risk", fillcolor="#eaf0f7"];
+  RED   [label="Red · ARTEX\nfinds & proves attacks", fillcolor="#fdecea"];
+  PORT  [label="merchant-portal\nBlue WAF + Suricata sensor", fillcolor="#eef3f9"];
+  STORE [label="store\nvulnerable / secure build", fillcolor="#f3f5f7"];
+  BLUE  [label="Blue · VIGEX\nnormalise · detect · patch · report", fillcolor="#e9f1ff"];
+  RETEST[label="Independent retest", fillcolor="#f3f5f7"];
+
+  { rank=same; RED; PORT; STORE; }
+
+  GRC  -> RED    [label=" 1 assets (API-01)"];
+  GRC  -> BLUE   [label=" 1 assets (API-01)"];
+  RED  -> PORT   [label=" 2 attack + run-ID (API-02)"];
+  PORT -> STORE  [label=" requests"];
+  PORT -> BLUE   [label=" 3 Suricata alerts", style=dashed, color="#257de0", fontcolor="#257de0"];
+  RED  -> RETEST [label=" 4 claims"];
+  RETEST -> STORE[label=" replay vs both builds", style=dotted];
+  RETEST -> GRC  [label=" 5 confirmed finding (API-03)", color="#1a7f37", fontcolor="#1a7f37"];
+  RETEST -> BLUE [label=" 5 confirmed finding (API-03)", color="#1a7f37", fontcolor="#1a7f37"];
+  BLUE -> PORT   [label=" 6 virtual patch", color="#b8860b", fontcolor="#8a5a00"];
+  BLUE -> GRC    [label=" incident + MTTD/C/R (API-04)"];
+}

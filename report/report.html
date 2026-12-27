@@ -1,0 +1,127 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Purple Ledger: Red, Blue and GRC as One Closed-Loop Exercise</title>
+<style>
+@page { size: A4; margin: 17mm 17mm 16mm; @bottom-center { content: counter(page) " / " counter(pages); font: 8pt "Noto Sans", sans-serif; color: #666; } }
+* { box-sizing: border-box; }
+body { font: 9.7pt/1.4 "Noto Sans", "Open Sans", sans-serif; color: #1a1a1a; margin: 0; }
+h1 { font-size: 20pt; line-height: 1.2; margin: 0 0 4pt; }
+h2 { font-size: 13.5pt; margin: 14pt 0 5pt; padding-top: 5pt; border-top: 1.5pt solid #17497f; color: #17497f; break-after: avoid; }
+h3 { font-size: 10.2pt; margin: 9pt 0 2pt; break-after: avoid; }
+p { margin: 0 0 5pt; } ul, ol { margin: 0 0 5pt; padding-left: 16pt; } li { margin-bottom: 2.5pt; }
+table { border-collapse: collapse; width: 100%; break-inside: avoid; margin: 4pt 0 8pt; font-size: 8.9pt; line-height: 1.38; } tr { break-inside: avoid; }
+th { text-align: left; border-bottom: 1pt solid #17497f; padding: 2.5pt 5pt 2.5pt 0; vertical-align: bottom; } td { border-bottom: .5pt solid #d5d9de; padding: 2.5pt 5pt 2.5pt 0; vertical-align: top; }
+.n { text-align: right; font-variant-numeric: tabular-nums; }
+code, pre { font-family: "DejaVu Sans Mono", monospace; font-size: 7.6pt; } pre { background: #f3f5f7; padding: 5pt 7pt; margin: 3pt 0 7pt; white-space: pre-wrap; break-inside: avoid; line-height: 1.4; }
+figure { margin: 6pt 0 9pt; break-inside: avoid; text-align: center; } figure svg { width: 100%; height: auto; } figcaption { font-size: 8pt; color: #444; margin-top: 2pt; text-align: left; }
+.soft { color: #444; } .ok { color: #1a7f37; font-weight: 600; } .no { color: #b3261e; font-weight: 600; }
+.legend { font-size: 8pt; color: #444; margin: 0 0 6pt; } .legend b { color: #257de0; }
+</style></head><body>
+
+<p class="soft">Capstone integration · bonus deliverable · Fall 2026 · Instructor: Dr. Muhammad Hataba</p>
+<h1>Purple Ledger: Red, Blue and GRC as One Closed-Loop Exercise</h1>
+<table><tr><th>Team member</th><th>Student ID</th><th>Team member</th><th>Student ID</th></tr>
+<tr><td>Ahmed Elkadeem</td><td>320230052</td><td>Amnah Hossam</td><td>320230082</td></tr>
+<tr><td>Mohamed Ramy</td><td>320230086</td><td>Jana Yousri</td><td>320230014</td></tr>
+<tr><td>Omar Negm</td><td>320230109</td><td></td><td></td></tr></table>
+
+<p><b>Summary.</b> Our three course projects &mdash; ARTEX (Red, CNC&nbsp;418), VIGEX (Blue, CNC&nbsp;411) and LEDGEX (GRC, CNC&nbsp;419) &mdash; each works on its own and keeps its own repository. Purple Ledger
+connects them into a single purple-team exercise: GRC owns the assets and risk, Red finds and proves an attack, Blue detects and contains it, an independent retest decides whether the finding is real, and GRC
+raises and then lowers risk as the evidence changes. One finding is followed through all three systems, end to end, including a closed-loop evasion round where Red adapts the attack and Blue hardens its sensor live.
+A Command Center drives and visualises the whole run. This document describes the architecture, the integration contract, and evidence from a real run.</p>
+
+<h2>1. The three systems</h2>
+<table><tr><th style="width:21%">System</th><th style="width:30%">Repository</th><th>Part in the exercise</th></tr>
+<tr><td><b>ARTEX</b> &mdash; Red (CNC&nbsp;418)</td><td><code>AhmedElkadeem0/artex-capstone</code></td><td>Reads the asset register, attacks the target, and exports verified findings with evidence.</td></tr>
+<tr><td><b>VIGEX</b> &mdash; Blue (CNC&nbsp;411)</td><td><code>AhmedElkadeem0/AI-Augmented-Blue-Team-Pipeline</code></td><td>Aggregates logs, detects the attack, opens an incident, applies a virtual patch, and reports metrics.</td></tr>
+<tr><td><b>LEDGEX</b> &mdash; GRC (CNC&nbsp;419)</td><td><code>AhmedElkadeem0/AI-Powered-GRC-Resilience-Platform</code></td><td>Owns the assets, holds the evidence, and raises or lowers risk on each confirmed or repaired finding.</td></tr>
+</table>
+<p>A fourth repository, <code>purple-Ledger</code>, holds only the integration: the Command Center, the lab network, the message contract and the run report. It adds no capability to any system; it wires them together.</p>
+
+<h2>2. Architecture and the two channels</h2>
+<figure>{{DIAGRAM}}
+<figcaption>Figure&nbsp;1. One finding followed through all three systems. The numbers are the nine steps of Section&nbsp;3. Solid dark arrows are JSON over authenticated HTTP (the integration contract, Section&nbsp;4). The <b>dashed blue</b> arrow is network telemetry: the Suricata sensor taps the portal&rsquo;s wire and never reads an application message.</figcaption></figure>
+<p class="legend">The contract uses four exchanges: <b>API-01</b> GRC publishes assets &middot; <b>API-02</b> Red&rsquo;s request carries the exercise ID &middot; <b>API-03</b> a confirmed finding reaches GRC and Blue &middot; <b>API-04</b> Blue sends GRC the incident and its times.</p>
+<p>Two channels keep detection honest. The <b>telemetry channel</b> is how Blue sees the attack: the sensor watches the wire, so Blue detects Red&rsquo;s traffic the same way it would detect any attacker, and nothing in the
+application messages tells it an exercise is running. The <b>contract channel</b> is how the three systems agree on facts afterwards: assets, confirmed findings, incidents and risk, each as a small signed JSON message.
+Blue correlates the two only by the exercise ID that rides Red&rsquo;s request as the header <code>X-Exercise-Run-ID</code>; no detection rule reads that header.</p>
+<p>The target, <code>merchant-portal</code>, is one host with two network cards &mdash; one on the corporate network and one on the lab-target network &mdash; so Red can reach it from its own machine while Blue, the attacker replay
+and the verifier reach it from the corporate side. The sensor watches both cards. All data is synthetic and every attack tool accepts only lab addresses.</p>
+
+<h2>3. The nine-step closed loop</h2>
+<ol>
+<li><b>GRC publishes assets.</b> Blue loads them when it starts; Red&rsquo;s own GRC client reads them and ranks them by importance.</li>
+<li><b>Red attacks.</b> Red&rsquo;s verified requests reach the portal, each carrying the exercise ID. Red can attack from the lab attacker machine (replay) or <i>live from the ARTEX container on the lab network</i>.</li>
+<li><b>Blue detects.</b> Suricata raises alerts; Blue aggregates them into one incident with a written explanation and an ATT&amp;CK technique.</li>
+<li><b>Independent retest.</b> Red&rsquo;s claims are tested by someone else. The attack must reproduce Red&rsquo;s recorded answer <i>and</i> must not work on the secure build of the same store.</li>
+<li><b>GRC accepts the finding, and risk rises.</b> GRC refuses a finding until an analyst has entered evidence and a CISO has confirmed it. Then it raises the risk.</li>
+<li><b>Blue patches.</b> A Blue analyst approves a virtual patch on the WAF; it stays only if Blue&rsquo;s own tests prove the exploit worked before and is blocked after.</li>
+<li><b>Retest, and risk falls.</b> The attack is tested again from another machine. After a person confirms the result, GRC lowers the risk.</li>
+<li><b>Closed-loop evasion round.</b> Red re-runs the attack with its encoding changed to slip past the defences. Each variant still steals data from an unpatched copy, but the virtual patch blocks them all. When the sensor
+misses a variant, Blue adds a rule and reloads the sensor live until it catches it too. GRC raises residual risk in real time on the renewed attack until the patch is re-validated.</li>
+<li><b>After-action review.</b> An analyst writes the review and a CISO approves it.</li>
+</ol>
+<p>GRC starts and closes each sub-loop: this is a relay, not Red and Blue running in parallel. When a person must decide, the Command Center names who and links to the right screen; the decision itself is made in Blue or GRC under that person&rsquo;s own login.</p>
+
+<h2>4. The integration contract</h2>
+<p>The three systems were built separately, so the contract is deliberately small and strict. Messages follow <code>finding.v1.json</code> in the GRC repository and <code>findings.schema.json</code> and <code>incident.schema.json</code>
+in the Blue repository; <code>contract.py</code> builds them and names what had to be adapted between the systems&rsquo; own formats.</p>
+<table><tr><th style="width:20%">Subject</th><th>Rule that all three systems obey</th></tr>
+<tr><td>Finding ID</td><td>One UUID in all systems, derived from Red&rsquo;s own number (<code>RED-T1-F0001</code>), which Blue carries as <code>red_reference</code>.</td></tr>
+<tr><td>Exercise ID</td><td>A UUID sent as the header <code>X-Exercise-Run-ID</code>. It links records across systems. No detection rule reads it.</td></tr>
+<tr><td>Asset</td><td>The <code>asset_id</code> in GRC&rsquo;s register. The lab uses the register&rsquo;s addresses, so <code>10.10.0.20</code> is <code>merchant-portal</code> everywhere.</td></tr>
+<tr><td>Time</td><td>UTC throughout. A finding&rsquo;s <code>verified_at</code> is the time of the independent retest, not of Red&rsquo;s own check.</td></tr>
+<tr><td>Evidence</td><td>Each reference has one purpose: a step that was seen, a repeated attack, or a check of the whole finding.</td></tr>
+<tr><td>Idempotency</td><td>Sending a message twice stores it once. A changed message that reuses a known ID is refused.</td></tr>
+</table>
+
+<h2>5. Evidence from a real run</h2>
+<p>The figures below are from a recorded exercise on <code>merchant-portal</code> (run&nbsp;<code>{{RUNID}}</code>, mode: {{MODE}}). The same exercise completes with Red attacking live from the ARTEX container, verified end
+to end; the live path changes only step&nbsp;2 and the detected source address, and everything after it is identical.</p>
+<h3>One attack, three verdicts</h3>
+<table><tr><th style="width:20%">Red finding</th><th style="width:16%">Retest</th><th style="width:30%">Finding ID (shared UUID)</th><th>Why</th></tr>
+{{FINDINGS}}
+</table>
+<h3>Risk moved with the evidence</h3>
+<table><tr><th>Stage</th><th>Residual risk on {{RISK}}</th></tr>
+<tr><td>Before the exercise</td><td>{{RISK_BEFORE}}</td></tr>
+<tr><td>When Red&rsquo;s finding was proven</td><td class="no">{{RISK_PROVEN}}</td></tr>
+<tr><td>After Blue&rsquo;s repair was re-tested</td><td class="ok">{{RISK_REPAIRED}}</td></tr>
+</table>
+<p>Blue opened incident <code>{{INCIDENT}}</code> from the alerts. In this run detection landed within the same second the attack ended (Suricata recognises the first request by a written rule), and the virtual patch was
+proven about 23&nbsp;seconds later; GRC shows no proven time-to-contain, because blocking the attacker address is simulated in the lab (Section&nbsp;7).</p>
+<h3>Closed-loop evasion round</h3>
+<p>Red adapted the confirmed SQL injection into three variants that change only its encoding. Each still steals data from an unpatched copy; the virtual patch blocked all three; the sensor first missed one and was
+hardened live until it caught it too.</p>
+<table><tr><th style="width:28%">Adapted attack</th><th>Steals data (unpatched)</th><th>Network sensor</th><th>Virtual patch</th></tr>
+{{EVASION}}
+</table>
+
+<h2>6. Running and verifying it</h2>
+<p>The three repositories sit next to <code>purple-Ledger</code>; Red&rsquo;s lab stack must be up with at least one verified finding.</p>
+<pre>./purple.py console     # Command Center on http://127.0.0.1:8400 &mdash; press "New exercise"
+./purple.py new         # or run it headless; add --rehearse to let a script decide, --red-live for a live attack
+./purple.py report      # build out/report.html for the run that just finished
+./purple.py logins      # the Blue and GRC screen logins (they stay the same)</pre>
+<p>The contract is covered by tests that do not need the other systems running, and a fault suite that runs against the live stack:</p>
+<pre>python3 -m unittest tests.test_contract   # 14 checks on the message contract, no services needed
+python3 tests/failures.py                 # 17 checks on the running stack: repeated, changed and malformed
+                                          # messages, wrong tokens, self-approval, and an outage of GRC or Blue</pre>
+
+<h2>7. Limits</h2>
+<ul>
+<li>The attack replays what Red&rsquo;s agent did earlier; in the live mode the traffic is genuinely Red&rsquo;s on the wire, but the agent does not re-plan the attack during the exercise unless a task is assigned in the ARTEX UI.</li>
+<li>Blocking the attacker&rsquo;s address is simulated. The virtual patch is real but covers one weakness on one path, so the store still needs a code fix. This is why GRC shows no proven time-to-contain.</li>
+<li>Detection in the evasion round is signature-based: the sensor is hardened live to read across comments and newlines, but a fundamentally different technique could still evade it. The patch is the enforcement point that holds.</li>
+<li>The secure build exists because this is a lab; it lets the retest tell a weakness from allowed behaviour. A real application would need another way to make that call.</li>
+<li>After an outage of GRC, a person must import Blue&rsquo;s saved reports; Blue does not resend them.</li>
+</ul>
+
+<h2>8. Division of work</h2>
+<table><tr><th style="width:18%">Member</th><th style="width:34%">Agreed role</th><th>Contribution to the integration</th></tr>
+<tr><td>Ahmed Elkadeem</td><td>Blue lead &amp; integration contract</td><td>Built VIGEX and the Blue side of the contract: incident and finding ingestion, the exercise-ID correlation, timestamp semantics and duplicate handling, and the replay used to verify the end-to-end flow.</td></tr>
+<tr><td>Mohamed Ramy</td><td>Red lead</td><td>Built ARTEX and its export: the tagged attack traffic, the hard-coded lab allowlist, and the verified findings and evidence that Blue correlates by exercise ID and that the retest validates.</td></tr>
+<tr><td>Omar Negm</td><td>GRC lead &amp; Command Center</td><td>Built LEDGEX and the orchestration: the asset register and risk engine, the evidence and approval workflow, the lab network with the two-card portal and the sensor, and the Command Center that drives and visualises the run.</td></tr>
+<tr><td>Amnah Hossam</td><td>Detection &amp; response</td><td>Built Blue&rsquo;s detection and containment that the loop exercises: the rules and model, the per-alert explanation, and the virtual-patch approval gate proven in steps&nbsp;6&ndash;8.</td></tr>
+<tr><td>Jana Yousri</td><td>Resilience &amp; risk mapping</td><td>Defined the asset criticality profiles Red ranks and Blue weights by, and the risk model that consumes Blue&rsquo;s incident metrics to raise and lower residual risk across the loop.</td></tr>
+</table>
+
+</body></html>
