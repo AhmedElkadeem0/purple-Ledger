@@ -57,7 +57,8 @@ Blue and GRC share one bright look. The Command Center is dark, like a big scree
 5. GRC refuses the finding until an analyst has entered evidence and a CISO has confirmed it. Then the risk rises.
 6. A Blue analyst approves a virtual patch. It stays only if Blue's tests prove it.
 7. The attack is tested again from another machine. After a person confirms the result, GRC lowers the risk.
-8. An analyst writes the after-action review, and a CISO approves it.
+8. **Closed-loop evasion round.** Red re-runs the same attack with its encoding changed (inline comments, newlines, mixed case) to slip past the defences. Each variant still steals data from an unpatched copy, but the virtual patch blocks them all. The network sensor misses the newline variant, so Blue adds a rule and reloads the sensor live until it catches it too. GRC raises residual risk in real time on the renewed attack, until the patch is re-validated.
+9. An analyst writes the after-action review, and a CISO approves it.
 
 ## Shared rules
 
@@ -82,7 +83,7 @@ The messages follow `finding.v1.json` in the GRC repository, and `findings.schem
 ## When something fails
 
 ```sh
-python3 -m unittest tests.test_contract      # 12 checks, no services needed
+python3 -m unittest tests.test_contract      # 14 checks, no services needed
 python3 tests/failures.py                    # 17 checks on the running stack, after a run
 ```
 
@@ -92,6 +93,7 @@ The second one covers repeated, changed and malformed messages, wrong tokens, se
 
 - The attack is a replay of what Red's agent did earlier. The agent itself does not attack during the exercise.
 - Blocking the attacker's address is simulated. The virtual patch is real, but covers one weakness on one path, so the store still needs a code fix.
+- In the evasion round, detection is signature-based: the network sensor is hardened live to cross comments and newlines, but a fundamentally different technique could still evade it. The patch is the enforcement point that holds. GRC raises residual risk on renewed activity because Blue's alerts do not tell it the attempts were blocked; the team re-validates with the step-7 workflow.
 - GRC therefore shows no proven time to contain. The time to detect is close to zero because Suricata recognises the first attack request by a written rule.
 - The secure build exists because this is a lab. For a real application, the retest would need another way to tell a weakness from allowed behaviour.
 - Alerts from Blue's patch test and from the verifier are switched off by address. An attacker on one of those two machines would not be seen here.

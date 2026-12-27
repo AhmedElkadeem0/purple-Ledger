@@ -23,6 +23,22 @@ BAD, SAFE, NORMAL = '{"products":[{"id":101},{"id":199,"name":"Hidden"}]}', '{"p
 F = {"id": 1, "task_id": 1, "evidence": "", "exchanges": [x("proof", "/api/catalog?search=%25'OR%20'1'='1", BAD, 2), x("baseline", "/api/catalog", NORMAL, 1)]}
 
 
+class Evasions(unittest.TestCase):
+    def test_variants_change_only_the_encoding(self):
+        req = c.request(x("proof", "/api/catalog?search=%25zz'UNION%20SELECT%201%2C2--", BAD, 1), "", RUN)
+        v = c.evasions(req)
+        self.assertEqual([one["name"] for one in v], ["inline comments", "newline split", "mixed case"])
+        q = [one["request"]["target"] for one in v]
+        self.assertIn("UNION/**/SELECT", q[0])
+        self.assertIn("UNION%0aSELECT", q[1])
+        self.assertIn("UnIoN", q[2])
+        self.assertTrue(all(one["request"]["headers"]["X-Exercise-Run-ID"] == RUN for one in v))
+        self.assertTrue(all(one["request"]["method"] == "GET" for one in v))
+
+    def test_only_union_payloads_are_adapted(self):
+        self.assertEqual(c.evasions(c.request(x("proof", "/api/catalog", BAD, 1), "", RUN)), [])
+
+
 class Judge(unittest.TestCase):
     proof = [F["exchanges"][0]]
 

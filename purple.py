@@ -250,6 +250,7 @@ class Exercise:
         self.rehearse, self.people = rehearse, logins()
         self.run, self.notes = settings(RED / ".env")["ARTEX_EXERCISE_RUN_ID"].strip().lower(), []
         self.red_token = settings()["GRC_RED_TOKEN"]
+        self.evasion = None
         self.state = {"status": "running", "pid": os.getpid(), "rehearsal": rehearse, "exercise_run_id": self.run, "started_at": contract.z(datetime.now(timezone.utc)), "step": 0, "waiting": None, "risk": [], "findings": [], "facts": {}, "timeline": self.notes, "events": []}
 
     def show(self, **more):
@@ -332,6 +333,68 @@ class Exercise:
         r = next(r for r in self.grc("GET", "/api/v1/risks")["risks"] if r["risk_id"] == risk)
         method = self.grc("GET", "/api/v1/risks")["method"]["method"]
         return r, {k: (v["level"], v["score"]) for k, v in r["scores"][method].items()}
+
+    # ---- closed-loop evasion round -------------------------------------------
+
+    HARDENED = ('alert http ![10.10.0.50,10.10.0.98] any -> 10.10.0.20 any '
+                '(msg:"SQL injection: UNION SELECT across comments or newlines"; flow:established,to_server; http.uri; '
+                'pcre:"/\\bunion\\b[\\s\\S]{0,80}\\bselect\\b/i"; classtype:web-application-attack; priority:1; '
+                'metadata:mitre_technique_id T1190; sid:9100003; rev:1;)\n')
+
+    def alerts(self):
+        """How many alerts Suricata has written so far. The difference across one request shows whether that request was detected."""
+        out = compose("exec", "-T", "sensor", "sh", "-c", 'grep -c \'"event_type":"alert"\' /eve/eve.json 2>/dev/null || echo 0', capture_output=True).stdout
+        return int(out.strip() or 0)
+
+    def harden_sensor(self):
+        """Blue adds a newline- and comment-tolerant rule and reloads Suricata without restarting it."""
+        compose("exec", "-T", "sensor", "sh", "-c", "cat >> /eve/portal.rules", input=self.HARDENED)
+        compose("exec", "-T", "sensor", "sh", "-c", "kill -USR2 1")
+        time.sleep(3)
+
+    def through_portal(self, v):
+        """Send one adapted request from the attacker through the portal. Returns (blocked by the patch, seen by the sensor)."""
+        before = self.alerts()
+        report = self.request("Red", "Portal")
+        reply = replay("attacker", [PORTAL], [v["request"]], lambda a: report(v["request"], a), .4)[PORTAL][0]
+        time.sleep(2.5)
+        return bool(reply["blocked_by"]), self.alerts() > before
+
+    def evasion_round(self, risk, good):
+        """Red adapts the confirmed attack to slip past the defences; Blue must still detect and contain it, and GRC updates residual risk."""
+        self.step(8, "Red adapts the attack to slip past the defences (closed-loop evasion round)")
+        f = good[0][0]
+        union = next((x for x in contract.with_role(f, "proof") if "union" in x["url"].lower()), None)
+        if not union:
+            return self.note("Red", "no UNION-based attack to adapt, so the evasion round is skipped")
+        variants = contract.evasions(contract.request(union, f["evidence"], self.run))
+        for v, reply in zip(variants, replay("verifier", [STORE], [v["request"] for v in variants])[STORE], strict=True):
+            v["leaks"] = reply["status"] == 200 and '"name":2' in reply["body"]      # the UNION column map only a working attack returns
+        working = [v for v in variants if v["leaks"]]
+        self.note("Red", f"adapted the confirmed SQL injection into {len(variants)} variants that change only its encoding ({', '.join(v['name'] for v in variants)}). {len(working)} still steal data from an unpatched copy of the store", to="Portal", kind="message")
+        for v in variants:
+            v["waf_blocked"], v["seen"] = self.through_portal(v)
+            self.note("Blue", f"adapted attack by {v['name']}: the network sensor {'alerted' if v['seen'] else 'did not alert'}, and the virtual patch {'blocked it' if v['waf_blocked'] else 'let it through'}", to="Portal", kind="verdict", confirmed=v["waf_blocked"])
+        missed = [v for v in working if not v["seen"]]
+        hardened = None
+        if missed:
+            self.note("Blue", f"the sensor missed {len(missed)} working variant ({', '.join(v['name'] for v in missed)}). Adding a rule that reads across comments and newlines, and reloading it live", to="Blue", kind="message")
+            self.harden_sensor()
+            hardened = all(self.through_portal(v)[1] for v in missed)
+            self.note("Blue", f"after the live reload the sensor {'now catches' if hardened else 'still misses'} the evasive variant", kind="verdict", confirmed=bool(hardened))
+        held = all(v["waf_blocked"] for v in working)
+        was = self.state["risk"][-1]["level"] if self.state["risk"] else 0
+        now = self.score(risk)[1]
+        self.risk(now)      # GRC updates residual risk in real time from the renewed attack telemetry
+        rose = now["residual"][0] > was
+        if not held:
+            self.note("GRC", f"an adapted attack slipped past the patch, so residual risk on {risk} is {words(now)} and needs review")
+        elif rose:
+            self.note("GRC", f"the patch blocked every adapted attack, but Blue reports the asset is under renewed attack, so GRC raises residual risk on {risk} to {words(now)} until the team re-validates the patch (the step-7 workflow)")
+        else:
+            self.note("GRC", f"the patch blocked every adapted attack, so residual risk on {risk} stays {words(now)}")
+        self.evasion = {"variants": [{k: v.get(k) for k in ("name", "description", "leaks", "seen", "waf_blocked")} for v in variants], "hardened": hardened, "held": held, "residual": words(now), "rose": rose}
+        self.fact(evasion=self.evasion)
 
     def start(self):
         self.step(1, "GRC publishes the assets, and Blue and Red read them")
@@ -448,7 +511,9 @@ class Exercise:
         self.risk(after)
         self.note("GRC", f"{risk} after the repair: risk {words(after)}")
 
-        self.step(8, "After-action review")
+        self.evasion_round(risk, good)
+
+        self.step(9, "After-action review")
         mine = lambda: next(x for x in self.grc("GET", "/api/v1/reviews") if x["incident_id"] == i["incident_id"])      # noqa: E731
 
         def write():
@@ -467,7 +532,7 @@ class Exercise:
 
     def save(self, i, risk, before, raised, after, good, rejected):
         (OUT / "run.json").write_text(json.dumps({"exercise_run_id": self.run, "rehearsal": self.rehearse, "incident_id": i["incident_id"], "risk_id": risk, "scores": {"before": before, "proven": raised, "repaired": after},
-                                                  "findings": [self.short(*x) for x in good + rejected], "timeline": self.notes}, indent=1))
+                                                  "findings": [self.short(*x) for x in good + rejected], "evasion": self.evasion, "timeline": self.notes}, indent=1))
 
 
 def run(rehearse):

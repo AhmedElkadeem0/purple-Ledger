@@ -66,6 +66,21 @@ def request(x, proof, run=None):
     return {"method": x["method"], "target": u.path + (f"?{u.query}" if u.query else ""), "body": body, "headers": headers}
 
 
+def evasions(request):
+    """Red adapts one attack into variants that change only its encoding, not the exploit. `request` is a built request whose query holds the payload.
+
+    Returns [{name, description, request}]. Used for the closed-loop evasion round, where some variants slip past a narrow network rule but the virtual patch still stops them.
+    """
+    base, _, query = request["target"].partition("?")
+    if "union" not in query.lower() or "%20" not in query:
+        return []
+    cased = re.sub(r"select", "SeLeCt", re.sub(r"union", "UnIoN", query, flags=re.I), flags=re.I)
+    forms = [("inline comments", "spaces replaced with /**/ SQL comments", query.replace("%20", "/**/")),
+             ("newline split", "spaces replaced with newlines (%0a)", query.replace("%20", "%0a")),
+             ("mixed case", "keywords written in mixed case", cased)]
+    return [{"name": name, "description": why, "request": {**request, "target": f"{base}?{q}"}} for name, why, q in forms]
+
+
 def with_role(f, role):
     return sorted((x for x in f["exchanges"] if x["role"] == role), key=lambda x: (x["captured_at"], x["position"]))
 

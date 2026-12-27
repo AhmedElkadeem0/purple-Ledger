@@ -3,8 +3,8 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const LEVELS = ["Very low", "Low", "Moderate", "High", "Very high"];
-const STEPS = [["GRC", "Context"], ["Red", "Attack"], ["Blue", "Detect"], ["Retest", "Check claims"], ["GRC", "Prove"], ["Blue", "Patch"], ["Retest", "Test patch"], ["GRC", "Review"]];
-const DOING = ["Preparing", "GRC sets the scene", "Red is attacking", "Blue is looking for it", "Red's claims are being checked", "GRC asks for evidence", "Blue closes the hole", "The patch is being tested", "The team looks back"];
+const STEPS = [["GRC", "Context"], ["Red", "Attack"], ["Blue", "Detect"], ["Retest", "Check claims"], ["GRC", "Prove"], ["Blue", "Patch"], ["Retest", "Test patch"], ["Red", "Evade"], ["GRC", "Review"]];
+const DOING = ["Preparing", "GRC sets the scene", "Red is attacking", "Blue is looking for it", "Red's claims are being checked", "GRC asks for evidence", "Blue closes the hole", "The patch is being tested", "Red is adapting to slip past the defences", "The team looks back"];
 const PERSON = { "Mohamed Analyst": "GRC", "Jana Analyst": "GRC", "Omar Officer": "GRC", "Ahmed Defender": "Blue", "Amnah Defender": "Blue" };
 const ICON = {
   GRC: "M4 12l5 5L20 6", Red: "M13 2L5 14h6l-1 8 8-12h-6z", Blue: "M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z", Portal: "M4 5h16v14H4zM4 9h16M7 7v.1M10 7v.1",
@@ -171,7 +171,7 @@ function stations(s) {
 const patched = s => (s.events || []).some(e => e.kind === "patch");
 
 function steps(s) {
-  const at = s.status === "done" ? 9 : s.status === "none" ? 0 : s.step || 0, box = $("steps");
+  const at = s.status === "done" ? 10 : s.status === "none" ? 0 : s.step || 0, box = $("steps");
   if (!box.childElementCount) box.append(...STEPS.map(([l, name]) => h("li", { className: l }, h("i", { "aria-hidden": "true" }), h("span", null, name))));
   [...box.children].forEach((li, i) => {
     li.classList.toggle("done", i + 1 < at); li.classList.toggle("now", i + 1 === at);
@@ -209,7 +209,7 @@ function risk(s) {
   if (!box.querySelector(".bars")) box.replaceChildren(h("strong", { className: "word" }), h("div", { className: "bars", "aria-hidden": "true" }, LEVELS.map(() => h("i"))), h("ol", { className: "path" }));
   box.querySelector(".word").textContent = LEVELS[last.level - 1];
   [...box.querySelector(".bars").children].forEach((b, i) => b.classList.toggle("on", i < last.level));
-  const why = ["Before the attack", "Red's proof counts", "Repair confirmed"];
+  const why = ["Before the attack", "Red's proof counts", "Repair confirmed", "Evasion re-exposes it", "Patch re-validated"];
   box.querySelector(".path").replaceChildren(...points.map((p, i) => h("li", { className: p.level > 3 ? "up" : "" }, h("b", null, LEVELS[p.level - 1]), h("span", { className: "soft" }, why[i] || ""))));
 }
 
@@ -220,6 +220,18 @@ function rest(s) {
   $("numbers").replaceChildren(...rows.map(([k, v]) => h("div", null, h("dt", null, k), h("dd", null, v == null ? "–" : String(v)))));
   $("rank").replaceChildren(...(f.ranked ? f.ranked.slice(0, 5).map(r => h("li", { className: r.asset === f.asset ? "here" : "" }, h("span", null, r.asset), h("span", { className: "soft" }, `Tier ${r.tier}`))) : [h("li", { className: "empty soft" }, "Red reads GRC's asset list in the first step.")]));
   for (const [name, x] of Object.entries(s.systems)) for (const a of document.querySelectorAll(`[data-system=${name}]`)) { a.href = x.url; a.target = "_blank"; a.rel = "noopener"; a.classList.toggle("down", x.up === false); a.title = x.up === false ? "Does not answer" : ""; }
+  const ev = f.evasion, yn = b => b === true ? "yes" : b === false ? "no" : "\u2013";
+  $("evasion-box").hidden = !ev;
+  if (ev) $("evasion").replaceChildren(
+    h("table", { className: "variants" },
+      h("tr", null, h("th", null, "Adapted attack"), h("th", null, "Steals data (unpatched)"), h("th", null, "Network sensor"), h("th", null, "Virtual patch")),
+      ...ev.variants.map(v => h("tr", null, h("td", null, v.name), h("td", null, yn(v.leaks)),
+        h("td", { className: v.seen ? "ok" : "stopped" }, v.seen ? "alerted" : "missed"),
+        h("td", { className: v.waf_blocked ? "ok" : "stopped" }, v.waf_blocked ? "blocked" : "let through")))),
+    h("p", { className: "soft" }, (ev.hardened ? "Blue hardened the sensor live, so it now catches the variant it first missed. " : "") +
+      (!ev.held ? "A variant slipped past containment, so GRC flags residual risk for review."
+        : ev.rose ? `The patch blocked every adapted attack; GRC still raises residual risk to ${ev.residual} on the renewed activity, until the team re-validates the patch.`
+        : "The patch blocked every adapted attack, so GRC leaves residual risk unchanged.")));
   $("report").hidden = !live.report || live.status !== "done";
   $("new").disabled = live.status === "starting";
 }

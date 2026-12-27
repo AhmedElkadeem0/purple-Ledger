@@ -24,12 +24,22 @@ def write(out, token, call, grc):
              ("Incident (Blue)", i["incident_id"]), ("Incident linked to finding by GRC", ", ".join(f"{x['finding_id']}: {x['state']}" for x in incident["links"]) or "no"),
              ("Risk (GRC)", f"{run['risk_id']}: {level('before')} before, {level('proven')} when proven, {level('repaired')} after the repair"),
              ("After-action review", f"written by {review['who']}, approved by {review['approval']['who']}" if review and review["approval"] else "not approved")]
+    ev = run.get("evasion")
+    yn = lambda b: "yes" if b is True else "no" if b is False else "\u2013"      # noqa: E731
+    evasion = ""
+    if ev:
+        rows = [(v["name"], yn(v["leaks"]), "alerted" if v["seen"] else "missed", "blocked" if v["waf_blocked"] else "let through") for v in ev["variants"]]
+        note = ("Blue hardened the sensor live, so it now catches the variant it first missed. " if ev.get("hardened") else "")
+        note += ("The patch blocked every adapted attack, so residual risk is unchanged." if ev.get("held") else "A variant slipped past containment, so residual risk needs review.")
+        evasion = (f"<h2>Closed-loop evasion round</h2><p>Red re-ran the same attack with its encoding changed, to slip past the defences.</p>"
+                   f"{table(('Adapted attack', 'Steals data (unpatched)', 'Network sensor', 'Virtual patch'), rows)}<p>{escape(note)}</p>")
     html = f"""<!DOCTYPE html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Purple team exercise</title><style>{STYLE}</style>
 <h1>Purple team exercise on {escape(i['target_asset'])}</h1>
 {'<p class="note">This was a rehearsal. A script made every decision in their names, so nothing here counts as approved.</p>' if run['rehearsal'] else ''}
 <h2>One attack, followed through all three systems</h2>{table(("What", "Record"), trace)}
 <h2>Red's claims after an independent retest</h2>{table(("Finding", "Result", "Why"), [(f["red_reference"], "Confirmed" if f["confirmed"] else "Rejected", f"{f['name']}. {f['reason']}") for f in run["findings"]])}
 <h2>Response times that GRC accepts as proven</h2>{table(("Measure", "Value"), [("Time to detect", seconds(i["mttd_sec"])), ("Time to contain", seconds(i["mttc_sec"])), ("Time to repair", seconds(i["mttr_sec"]))])}
+{evasion}
 <h2>What happened</h2>{table(("Time (UTC)", "Who", "What"), [(n["at"][11:19], n["who"], n["what"]) for n in run["timeline"]])}
 </html>"""
     (out / "report.html").write_text(html)
