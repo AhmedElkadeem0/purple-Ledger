@@ -134,7 +134,7 @@ function view() {
 }
 
 function lead(s) {
-  const last = s.risk?.at(-1), level = last && LEVELS[last.level - 1].toLowerCase(), mode = replay ? "Recording of the last exercise" : s.rehearsal ? "Rehearsal, a script makes the decisions" : "Exercise with people";
+  const last = s.risk?.at(-1), level = last && LEVELS[last.level - 1].toLowerCase(), redlive = s.red_live ? " · Red attacks live from ARTEX" : "", mode = (replay ? "Recording of the last exercise" : s.rehearsal ? "Rehearsal, a script makes the decisions" : "Exercise with people") + redlive;
   const say = (status, headline, detail) => { $("status").textContent = status; $("headline").textContent = headline; $("detail").textContent = detail; };
   if (s.status === "none") say("Ready", "One attack, three systems.", "Start an exercise to follow an attack from Red, through Blue's defence, to the risk that GRC reports.");
   else if (s.status === "starting") say(mode, "Starting Blue and GRC…", "Both begin with empty data. This takes about a minute.");
@@ -266,7 +266,7 @@ $("new").onclick = () => { $("ask-problem").textContent = ""; $("ask").showModal
 $("cancel").onclick = () => $("ask").close();
 for (const b of document.querySelectorAll("[data-mode]")) b.onclick = async () => {
   try {
-    const r = await fetch("/api/start", { method: "POST", headers: { "Content-Type": "application/json", "X-Command-Center": "1" }, body: JSON.stringify({ mode: b.dataset.mode }) });
+    const r = await fetch("/api/start", { method: "POST", headers: { "Content-Type": "application/json", "X-Command-Center": "1" }, body: JSON.stringify({ mode: b.dataset.mode, red: $("red-live").checked }) });
     if (!r.ok) throw new Error((await r.json()).detail);
     $("ask").close();
   } catch (e) { $("ask-problem").textContent = `Not started: ${e.message}.`; }

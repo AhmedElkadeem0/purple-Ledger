@@ -13,6 +13,24 @@ import httpx
 EVE, WAIT = "/eve/eve.json", 5      # seconds to wait for the record of the request an alert belongs to
 UUID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
 
+# The portal is one host on two networks: 10.10.0.20 faces the corp side (the replay)
+# and 172.27.0.10 the lab side (where Red/ARTEX attacks live). Blue knows the asset by its
+# published address, so a destination on the other card is mapped back to it here: two NICs,
+# one asset. Set PORTAL_ALIASES as "from=to,from=to".
+ALIASES = dict(pair.split("=", 1) for pair in os.getenv("PORTAL_ALIASES", "172.27.0.10=10.10.0.20").split(",") if "=" in pair)
+
+
+def canonical(raw):
+    """Rewrite an alert's destination from an alias card to the asset's known address."""
+    try:
+        e = json.loads(raw)
+    except ValueError:
+        return raw
+    if e.get("dest_ip") in ALIASES:
+        e["dest_ip"] = ALIASES[e["dest_ip"]]
+        return json.dumps(e)
+    return raw
+
 
 def tag(http):
     """The exercise header of a request, if it is a real ID."""
@@ -57,7 +75,7 @@ def main():
             key, line, run, since = item
             if not run and key not in tags and time.time() - since < WAIT:
                 continue
-            log = line_for(line, run or tags.get(key))
+            log = line_for(canonical(line), run or tags.get(key))
             while True:
                 try:
                     r = blue.post("/api/v1/events", json={"batch_id": hashlib.sha256(line.encode()).hexdigest(), "logs": [{"source": "suricata", "raw": log}]})

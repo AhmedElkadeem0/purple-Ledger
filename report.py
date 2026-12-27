@@ -36,6 +36,7 @@ def write(out, token, call, grc):
     html = f"""<!DOCTYPE html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Purple team exercise</title><style>{STYLE}</style>
 <h1>Purple team exercise on {escape(i['target_asset'])}</h1>
 {'<p class="note">This was a rehearsal. A script made every decision in their names, so nothing here counts as approved.</p>' if run['rehearsal'] else ''}
+{'<p class="note">Red attacked live: the attack left the Red Team\'s own machine (ARTEX) on the lab network, and the sensor detected it at the source.</p>' if run.get('red_live') else ''}
 <h2>One attack, followed through all three systems</h2>{table(("What", "Record"), trace)}
 <h2>Red's claims after an independent retest</h2>{table(("Finding", "Result", "Why"), [(f["red_reference"], "Confirmed" if f["confirmed"] else "Rejected", f"{f['name']}. {f['reason']}") for f in run["findings"]])}
 <h2>Response times that GRC accepts as proven</h2>{table(("Measure", "Value"), [("Time to detect", seconds(i["mttd_sec"])), ("Time to contain", seconds(i["mttc_sec"])), ("Time to repair", seconds(i["mttr_sec"]))])}

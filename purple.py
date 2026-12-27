@@ -34,6 +34,10 @@ ENV, OUT = ROOT / ".env", ROOT / "out"
 RED = Path(os.getenv("RED_REPO", ROOT.parent / "artex-capstone"))
 BLUE, GRC = "http://127.0.0.1:8421", "http://127.0.0.1:8429"
 PORTAL, STORE, CONTROL = "10.10.0.20:8480", "store-vulnerable:8000", "store-control:8000"
+# In the live-Red round the attack comes from ARTEX's own machine, on the lab network,
+# to the portal's address on that same network (the sensor watches both of the portal's cards).
+RED_CONTAINER = os.getenv("RED_CONTAINER", "artex-capstone-artex-1")
+RED_PORTAL = os.getenv("RED_PORTAL", "172.27.0.10:8480")
 ANALYST, OFFICER, DEFENDER = "Mohamed Analyst", "Omar Officer", "Ahmed Defender"      # whose turn the exercise names
 DEFENDERS = (DEFENDER, "Amnah Defender")      # Blue analysts
 OFFICE = {ANALYST: "analyst", "Jana Analyst": "analyst", OFFICER: "ciso"}      # GRC logins with their roles
@@ -233,6 +237,28 @@ def replay(who, hosts, requests, seen=None, pace=0):
     return answer
 
 
+def red_replay(requests, seen=None, pace=0):
+    """Send the attack from the Red Team's own machine (ARTEX) to the portal on the lab network.
+
+    Same requests, same exercise header as the recorded replay, but the packets now leave
+    ARTEX's container, so Suricata sees the Red system itself as the source. The replay tool
+    runs inside ARTEX from its source on disk, because that container has no /purple mount.
+    """
+    source = (ROOT / "tools" / "replay.py").read_text()
+    job = json.dumps({"hosts": [RED_PORTAL], "requests": requests, "live": bool(seen), "pace": pace})
+    with subprocess.Popen(["docker", "exec", "-i", RED_CONTAINER, "python3", "-I", "-c", source], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as p:
+        p.stdin.write(job)
+        p.stdin.close()
+        answer = None
+        for line in p.stdout:
+            answer = json.loads(line)
+            if seen and "host" in answer:
+                seen(answer)
+    if p.returncode:
+        raise SystemExit("The attack from the Red Team's machine (ARTEX) could not be sent. Is its container running and on the lab network?")
+    return answer
+
+
 def retest(f, seen=None):
     """Repeat Red's proof independently, on the vulnerable store and on the secure build."""
     proof, normal = contract.with_role(f, "proof"), [x for x in contract.with_role(f, "baseline") if x["status"] == 200]
@@ -246,12 +272,12 @@ def retest(f, seen=None):
 # ---- the exercise -----------------------------------------------------------
 
 class Exercise:
-    def __init__(self, rehearse):
-        self.rehearse, self.people = rehearse, logins()
+    def __init__(self, rehearse, red_live=False):
+        self.rehearse, self.red_live, self.people = rehearse, red_live, logins()
         self.run, self.notes = settings(RED / ".env")["ARTEX_EXERCISE_RUN_ID"].strip().lower(), []
         self.red_token = settings()["GRC_RED_TOKEN"]
         self.evasion = None
-        self.state = {"status": "running", "pid": os.getpid(), "rehearsal": rehearse, "exercise_run_id": self.run, "started_at": contract.z(datetime.now(timezone.utc)), "step": 0, "waiting": None, "risk": [], "findings": [], "facts": {}, "timeline": self.notes, "events": []}
+        self.state = {"status": "running", "pid": os.getpid(), "rehearsal": rehearse, "red_live": red_live, "exercise_run_id": self.run, "started_at": contract.z(datetime.now(timezone.utc)), "step": 0, "waiting": None, "risk": [], "findings": [], "facts": {}, "timeline": self.notes, "events": []}
 
     def show(self, **more):
         """Keep the state for the Command Center. Written in one move, so that nobody reads half a file."""
@@ -336,7 +362,7 @@ class Exercise:
 
     # ---- closed-loop evasion round -------------------------------------------
 
-    HARDENED = ('alert http ![10.10.0.50,10.10.0.98] any -> 10.10.0.20 any '
+    HARDENED = ('alert http ![10.10.0.50,10.10.0.98] any -> [10.10.0.20,172.27.0.10] any '
                 '(msg:"SQL injection: UNION SELECT across comments or newlines"; flow:established,to_server; http.uri; '
                 'pcre:"/\\bunion\\b[\\s\\S]{0,80}\\bselect\\b/i"; classtype:web-application-attack; priority:1; '
                 'metadata:mitre_technique_id T1190; sid:9100003; rev:1;)\n')
@@ -415,14 +441,19 @@ class Exercise:
         self.fact(asset="merchant-portal", tier=tier, assets=len(rows), risk_id=risk)
         self.note(ANALYST, f"{risk} is in the register, risk {words(before)}")
 
-        self.step(2, "Red's attack is repeated against the portal, with the exercise ID")
+        self.step(2, "Red attacks the portal from its own machine, with the exercise ID" if self.red_live
+                  else "Red's attack is repeated against the portal, with the exercise ID")
         found = red_findings()
         good, rejected = [], []
         self.note("Red", f"{len(found)} findings that Red calls verified")
         attacks = [contract.request(x, f["evidence"], self.run) for f in found for x in sorted(f["exchanges"], key=lambda x: x["captured_at"])]
         report = self.request("Red", "Portal")
-        replies = replay("attacker", [PORTAL], attacks, lambda a: report(attacks[a["n"]], a), .8)[PORTAL]
-        self.note("Red", f"{len(attacks)} recorded requests sent through the portal; {sum(r['status'] == 200 for r in replies)} answered with 200", attack_at=[r["at"] for r in replies])
+        if self.red_live:
+            replies = red_replay(attacks, lambda a: report(attacks[a["n"]], a), .8)[RED_PORTAL]
+            self.note("Red", f"attacked the portal live from its own machine ({RED_CONTAINER}); {len(attacks)} requests sent, {sum(r['status'] == 200 for r in replies)} answered with 200", attack_at=[r["at"] for r in replies])
+        else:
+            replies = replay("attacker", [PORTAL], attacks, lambda a: report(attacks[a["n"]], a), .8)[PORTAL]
+            self.note("Red", f"{len(attacks)} recorded requests sent through the portal; {sum(r['status'] == 200 for r in replies)} answered with 200", attack_at=[r["at"] for r in replies])
         self.fact(claims=len(found), requests=len(attacks))
 
         self.step(3, "Blue detects it")
@@ -531,14 +562,14 @@ class Exercise:
         return {"finding_id": contract.finding_id(f), "red_reference": contract.label(f), "name": f["name"], "severity": f["severity"], "confirmed": r["confirmed"], "reason": r["reason"], "tested_at": r["at"]}
 
     def save(self, i, risk, before, raised, after, good, rejected):
-        (OUT / "run.json").write_text(json.dumps({"exercise_run_id": self.run, "rehearsal": self.rehearse, "incident_id": i["incident_id"], "risk_id": risk, "scores": {"before": before, "proven": raised, "repaired": after},
+        (OUT / "run.json").write_text(json.dumps({"exercise_run_id": self.run, "rehearsal": self.rehearse, "red_live": self.red_live, "incident_id": i["incident_id"], "risk_id": risk, "scores": {"before": before, "proven": raised, "repaired": after},
                                                   "findings": [self.short(*x) for x in good + rejected], "evasion": self.evasion, "timeline": self.notes}, indent=1))
 
 
-def run(rehearse):
+def run(rehearse, red_live=False):
     if (OUT / "state.json").exists():
         raise SystemExit("This stack already holds an exercise. Use ./purple.py new, which deletes it and starts afresh.")
-    exercise = Exercise(rehearse)
+    exercise = Exercise(rehearse, red_live)
     try:
         exercise.start()
     except BaseException as error:
@@ -546,7 +577,7 @@ def run(rehearse):
         raise
 
 
-def new(rehearse):
+def new(rehearse, red_live=False):
     begin = {"status": "starting", "pid": os.getpid(), "rehearsal": rehearse}
     write_state(begin)      # first, so that the old result is never taken for the new one
     try:
@@ -557,17 +588,18 @@ def new(rehearse):
         write_state({"status": "failed", "rehearsal": rehearse, "problem": f"The stack did not start: {error}"[:500]})
         raise
     (OUT / "state.json").unlink()
-    run(rehearse)
+    run(rehearse, red_live)
 
 
 def main():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("what", choices=["setup", "up", "run", "new", "console", "logins", "report", "reset"])
     a.add_argument("--rehearse", action="store_true")
+    a.add_argument("--red-live", action="store_true", help="Red attacks the portal live from its own machine (ARTEX), not a replay")
     a = a.parse_args()
     OUT.mkdir(exist_ok=True)
     if a.what in ("run", "new"):
-        {"run": run, "new": new}[a.what](a.rehearse)
+        {"run": run, "new": new}[a.what](a.rehearse, a.red_live)
     elif a.what == "console":
         import console
         console.serve()

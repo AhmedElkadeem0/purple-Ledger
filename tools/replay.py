@@ -9,7 +9,7 @@ import sys
 import time
 from datetime import datetime, timezone
 
-LAB = {"store-vulnerable:8000", "store-control:8000", "10.10.0.20:8480"}
+LAB = {"store-vulnerable:8000", "store-control:8000", "10.10.0.20:8480", "172.27.0.10:8480"}
 
 
 def send(host, x):

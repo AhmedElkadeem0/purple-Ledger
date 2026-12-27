@@ -46,6 +46,8 @@ The map moves only when something happens: a request, an alert, a message, a dec
 
 The same works in a terminal: `./purple.py new`, or `./purple.py new --rehearse`, then `./purple.py report`. `./purple.py reset` deletes this stack's data.
 
+**Red attacks live.** Tick *Red attacks live from ARTEX* in the start dialog (or add `--red-live`) and step 2 changes: instead of a replay from the lab's attacker machine, the attack leaves ARTEX's own container on the lab network and reaches the portal on its lab-side address. The sensor watches both of the portal's network cards, so it sees the Red Team itself as the source (`172.27.0.2`), tags the alert with the exercise ID that rides Red's request, and Blue opens the incident from Red's real traffic. Everything after — retest, finding to GRC, patch, risk — is unchanged. The payloads are still Red's verified ones; to have ARTEX's agent plan the attack in the moment, assign a task in the ARTEX UI against `http://172.27.0.10:8480` with an intercept rule that adds the `X-Exercise-Run-ID` header, and the same pipeline picks it up.
+
 Blue and GRC share one bright look. The Command Center is dark, like a big screen in a control room. `BLUE_REPO` and `GRC_REPO` in `.env` say which copy of each repository is used.
 
 ## What happens

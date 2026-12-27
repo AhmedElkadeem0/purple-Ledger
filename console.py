@@ -58,12 +58,13 @@ def state():
     return found | {"systems": {k: {"url": v[0], "up": alive.get(k), "beat": beats.get(k, 0)} for k, v in SYSTEMS.items()}, "report": (OUT / "run.json").exists()}
 
 
-def start(rehearse):
+def start(rehearse, red_live=False):
     with lock:
         if working():
             return False
         with (OUT / "console.log").open("w") as log:
-            job["process"] = subprocess.Popen([sys.executable, str(ROOT / "purple.py"), "new", *(["--rehearse"] if rehearse else [])], cwd=ROOT, stdout=log, stderr=log)
+            job["process"] = subprocess.Popen([sys.executable, str(ROOT / "purple.py"), "new",
+                                               *(["--rehearse"] if rehearse else []), *(["--red-live"] if red_live else [])], cwd=ROOT, stdout=log, stderr=log)
         return True
 
 
@@ -132,12 +133,13 @@ class Page(BaseHTTPRequestHandler):
             return self.answer(403, {"detail": "refused"})
         size = int(self.headers.get("Content-Length") or 0)
         try:
-            mode = json.loads(self.rfile.read(min(size, 1000)))["mode"]
+            body = json.loads(self.rfile.read(min(size, 1000)))
+            mode, red_live = body["mode"], bool(body.get("red"))
         except (ValueError, KeyError, TypeError):
-            mode = None
+            mode, red_live = None, False
         if mode not in ("live", "rehearse"):
             return self.answer(422, {"detail": "mode must be live or rehearse"})
-        started = start(mode == "rehearse")
+        started = start(mode == "rehearse", red_live)
         self.answer(202 if started else 409, {"detail": "started" if started else "an exercise is already running"})
 
     def log_message(self, *_):
