@@ -1,0 +1,47 @@
+1
+00:00:00,000 --> 00:00:11,278
+Da el Command Center bta3 Purple Ledger. ARTEX (Red), VIGEX (Blue) w LEDGEX (GRC) — talat systems shaghaleen fe nafs el wa2t, w el shasha di bet-drive w bet-visualize el exercise kollo.
+
+2
+00:00:11,278 --> 00:00:20,181
+Kol el data synthetic, w kol decision mohem beyetakhed fe Blue aw GRC ta7t esm 7a2ee2y. Dilwa2ti han-replay akher exercise etsagelt, step be step.
+
+3
+00:00:20,945 --> 00:00:29,545
+Awel haga, LEDGEX (GRC) beyedy el context: el assets w el risk. Red beye2ra el asset list 3ashan ye3raf yehagem eh el awel.
+
+4
+00:00:29,546 --> 00:00:36,046
+ARTEX (Red) beyhagem el merchant portal, w el request bta3o shayel el exercise ID fe header.
+
+5
+00:00:36,047 --> 00:00:43,147
+El Suricata sensor beyshoof el traffic 3al el wire, w VIGEX (Blue) beyekshef el attack w beyeftah incident.
+
+6
+00:00:43,148 --> 00:00:50,248
+Retest mosta2el beyecheck el claims bta3et Red 3ala copy vulnerable w copy secure, 3ashan ne2arrar eh elly 7a2ee2y.
+
+7
+00:00:51,466 --> 00:00:57,366
+El finding el mu2akkad beyewsal GRC, w el residual risk beyetla3 High 3ala tool.
+
+8
+00:01:00,855 --> 00:01:05,856
+Blue beyhot virtual patch 3al el portal 3ashan ye2fel el weakness.
+
+9
+00:01:07,267 --> 00:01:11,667
+El patch byetestet tany — el attacks kollaha etblockit.
+
+10
+00:01:13,408 --> 00:01:24,108
+Round el evasion: Red beyghayyar el encoding 3ashan yefoot. El patch beyblock kollaha, bas el sensor fawwat variant — Blue zawwad rule w reload el sensor live le7ad ma mesko.
+
+11
+00:01:24,108 --> 00:01:30,908
+GRC beyra2'i el risk: lamma el patch etvalidate, el residual risk byenzel, w fi after-action review byetkateb.
+
+12
+00:01:32,570 --> 00:01:45,671
+Keda el finding et-tab3 men el awel le el akher 3abr el talat systems: el risk tele3 3al el proof bta3 Red, w nezel 3al el evidence bta3 Blue — kollo men Command Center wa7da. Da Purple Ledger.
