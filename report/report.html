@@ -14,14 +14,76 @@ code, pre { font-family: "DejaVu Sans Mono", monospace; font-size: 7.6pt; } pre 
 figure { margin: 6pt 0 9pt; break-inside: avoid; text-align: center; } figure svg { width: 100%; height: auto; } figcaption { font-size: 8pt; color: #444; margin-top: 2pt; text-align: left; }
 .soft { color: #444; } .ok { color: #1a7f37; font-weight: 600; } .no { color: #b3261e; font-weight: 600; }
 .legend { font-size: 8pt; color: #444; margin: 0 0 6pt; } .legend b { color: #257de0; }
+/* Dark full-bleed cover page (matches the CNC 418 Red and CNC 419 GRC reports) */
+@page :first { margin: 0; }
+.cover { width: 210mm; height: 297mm; break-after: page; overflow: hidden; position: relative; color: #e9edf8;
+  background: linear-gradient(158deg,#0a1230 0%,#171047 52%,#241764 100%); font-family: "Noto Sans","Open Sans",sans-serif;
+  -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.cover *, .cover *::before, .cover *::after { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.cover::before { content:""; position:absolute; top:-18%; right:-12%; width:62%; height:52%; border-radius:50%;
+  background: radial-gradient(circle, rgba(130,96,255,.40), rgba(130,96,255,0) 70%); }
+.cover::after { content:""; position:absolute; bottom:-20%; left:-16%; width:58%; height:46%; border-radius:50%;
+  background: radial-gradient(circle, rgba(37,120,224,.24), rgba(37,120,224,0) 70%); }
+.cover-in { position: relative; z-index: 1; padding: 21mm 17mm; }
+.pill { display:inline-block; font-size:7.6pt; font-weight:700; letter-spacing:.14em; text-transform:uppercase;
+  color:#cbbcff; background:rgba(124,92,255,.16); border:.8pt solid rgba(160,140,255,.45); border-radius:30pt; padding:4pt 12pt; }
+.cover-title { color:#fff; font-size:29pt; line-height:1.12; font-weight:800; margin:15pt 0 9pt; letter-spacing:-.01em; }
+.cover-sub { color:#b7bfd9; font-size:10.3pt; line-height:1.5; margin:0 0 17pt; max-width:168mm; }
+.cover code { font-family:"DejaVu Sans Mono",monospace; font-size:.82em; color:#dce2f4; background:rgba(255,255,255,.09); border-radius:3pt; padding:.5pt 3pt; }
+.stats { display:grid; grid-template-columns:repeat(4,1fr); gap:8pt; margin:0 0 16pt; }
+.stat { background:rgba(255,255,255,.045); border:.8pt solid rgba(255,255,255,.09); border-radius:8pt; padding:10pt 9pt 9pt; }
+.stat b { display:block; color:#b3a4ff; font-size:19pt; font-weight:800; line-height:1; margin-bottom:5pt; }
+.stat span { color:#9aa2c2; font-size:6.6pt; font-weight:700; letter-spacing:.06em; line-height:1.3; }
+.panel { background:rgba(255,255,255,.035); border:.8pt solid rgba(255,255,255,.08); border-radius:10pt; padding:12pt 14pt; margin:0 0 11pt; }
+.panel h4 { color:#9aa2c2; font-size:7.6pt; font-weight:700; letter-spacing:.1em; text-transform:uppercase; margin:0 0 8pt; }
+.roster { width:100%; border-collapse:collapse; font-size:9pt; margin:0; }
+.roster th { text-align:left; color:#8e96b6; font-size:7pt; font-weight:700; letter-spacing:.08em; text-transform:uppercase; border:none; padding:4pt 7pt; background:rgba(124,92,255,.15); }
+.roster th:first-child{ border-top-left-radius:5pt; } .roster th:last-child{ border-top-right-radius:5pt; }
+.roster td { color:#dfe4f2; border:none; padding:4.5pt 7pt; }
+.roster tr:nth-child(even) td { background:rgba(255,255,255,.03); }
+.roster td:first-child { color:#9aa2c2; width:9%; }
+.snap { margin:0; display:grid; gap:6pt; }
+.snap > div { display:grid; grid-template-columns:33% 1fr; gap:8pt; align-items:baseline; }
+.snap dt { color:#a4acc9; font-size:8.3pt; font-weight:600; margin:0; }
+.snap dd { color:#dfe4f2; font-size:8.3pt; margin:0; }
+.cover-foot { display:grid; grid-template-columns:repeat(3,1fr); gap:12pt; margin-top:15pt; padding-top:10pt; border-top:.8pt solid rgba(255,255,255,.12); }
+.cover-foot div { color:#cdd3e6; font-size:8pt; line-height:1.45; }
+.cover-foot span { display:block; color:#8089a6; font-size:6.6pt; font-weight:700; letter-spacing:.09em; text-transform:uppercase; margin-bottom:3pt; }
 </style></head><body>
 
+<section class="cover"><div class="cover-in">
+<span class="pill">Integrated Cybersecurity Capstone · Fall 2026 · Bonus Deliverable</span>
+<h1 class="cover-title">Purple Ledger<br>Red, Blue &amp; GRC as One Closed-Loop Exercise</h1>
+<p class="cover-sub">Three standalone course projects &mdash; <b style="color:#fff">ARTEX</b> (Red, CNC&nbsp;418), <b style="color:#fff">VIGEX</b> (Blue, CNC&nbsp;411) and <b style="color:#fff">LEDGEX</b> (GRC, CNC&nbsp;419) &mdash; wired into one purple-team exercise. GRC owns the assets and risk, Red finds and proves an attack, Blue detects and contains it, an independent retest decides whether the finding is real, and GRC raises then lowers risk as the evidence changes &mdash; including a closed-loop evasion round, all driven from one Command Center. People make every important decision, and each one is recorded.</p>
+<div class="stats">
+<div class="stat"><b>3</b><span>SYSTEMS INTEGRATED</span></div>
+<div class="stat"><b>9</b><span>STEP CLOSED LOOP</span></div>
+<div class="stat"><b>4</b><span>CONTRACT EXCHANGES (API-01&ndash;04)</span></div>
+<div class="stat"><b>2</b><span>HONEST CHANNELS (TELEMETRY + CONTRACT)</span></div>
+</div>
+<div class="panel"><h4>Team roster &amp; student IDs &mdash; Team PurpleLedger</h4>
+<table class="roster"><tr><th>#</th><th>Full name</th><th>Student ID</th></tr>
+<tr><td>1</td><td>Mohamed Ramy</td><td>320230086</td></tr>
+<tr><td>2</td><td>Omar Negm</td><td>320230109</td></tr>
+<tr><td>3</td><td>Ahmed Elkadeem</td><td>320230052</td></tr>
+<tr><td>4</td><td>Amnah Hossam</td><td>320230082</td></tr>
+<tr><td>5</td><td>Jana Yousri</td><td>320230014</td></tr>
+</table></div>
+<div class="panel"><h4>Submission snapshot &amp; verification artifacts</h4>
+<dl class="snap">
+<div><dt>Integration repo</dt><dd><code>github.com/AhmedElkadeem0/purple-Ledger</code></dd></div>
+<div><dt>Command Center</dt><dd><code>./purple.py console</code> &rarr; <code>http://127.0.0.1:8400</code> · <code>./purple.py new</code> runs it headless</dd></div>
+<div><dt>Integrated systems</dt><dd><code>artex-capstone</code> (Red) · <code>AI-Augmented-Blue-Team-Pipeline</code> (Blue) · <code>AI-Powered-GRC-Resilience-Platform</code> (GRC)</dd></div>
+<div><dt>Exchange contract</dt><dd>Assets · findings · incidents as signed JSON over authenticated HTTP</dd></div>
+</dl></div>
+<div class="cover-foot">
+<div><span>Course &amp; track</span>Integrated Capstone (bonus)<br>Red · Blue · GRC (418 · 411 · 419)</div>
+<div><span>Instruction team</span>Dr. Muhammad Hataba<br>TA: Eng. Abd El-Rahman</div>
+<div><span>Submission &amp; defense</span>Sunday, December 27, 2026<br>Team PurpleLedger</div>
+</div>
+</div></section>
 <p class="soft">Capstone integration · bonus deliverable · Fall 2026 · Instructor: Dr. Muhammad Hataba</p>
 <h1>Purple Ledger: Red, Blue and GRC as One Closed-Loop Exercise</h1>
-<table><tr><th>Team member</th><th>Student ID</th><th>Team member</th><th>Student ID</th></tr>
-<tr><td>Ahmed Elkadeem</td><td>320230052</td><td>Amnah Hossam</td><td>320230082</td></tr>
-<tr><td>Mohamed Ramy</td><td>320230086</td><td>Jana Yousri</td><td>320230014</td></tr>
-<tr><td>Omar Negm</td><td>320230109</td><td></td><td></td></tr></table>
 
 <p><b>Summary.</b> Our three course projects &mdash; ARTEX (Red, CNC&nbsp;418), VIGEX (Blue, CNC&nbsp;411) and LEDGEX (GRC, CNC&nbsp;419) &mdash; each works on its own and keeps its own repository. Purple Ledger
 connects them into a single purple-team exercise: GRC owns the assets and risk, Red finds and proves an attack, Blue detects and contains it, an independent retest decides whether the finding is real, and GRC
